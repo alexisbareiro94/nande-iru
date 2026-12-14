@@ -68,11 +68,33 @@ const printReceipt = () => {
                 <p class="text-[11px] text-[#757575]">
                     RUC: 80012345-6 • Asunción, Paraguay
                 </p>
-                <div class="pt-2">
+                <div class="pt-2 flex flex-col items-center gap-1.5">
                     <span class="rounded bg-black px-2.5 py-0.5 font-mono text-xs font-bold text-white uppercase">
                         RECIBO OFICIAL DE DINERO
                     </span>
+                    <span
+                        v-if="cobro.estado === 'anulado'"
+                        class="rounded border border-red-300 bg-red-100 px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-red-700"
+                    >
+                        VENTA ANULADA / DEVUELTA
+                    </span>
                 </div>
+            </div>
+
+            <!-- Banner de anulación -->
+            <div v-if="cobro.estado === 'anulado'" class="my-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-900 space-y-1">
+                <p class="font-bold uppercase text-red-700">Detalle de Devolución / Anulación</p>
+                <p v-if="cobro.metodo_devolucion">
+                    <span class="font-semibold">Método de devolución:</span>
+                    <span class="capitalize">{{ cobro.metodo_devolucion.replace('_', ' ') }}</span>
+                    <span v-if="cobro.referencia_devolucion"> (Ref: {{ cobro.referencia_devolucion }})</span>
+                </p>
+                <p v-if="cobro.anulado_at">
+                    <span class="font-semibold">Fecha anulación:</span> {{ formatDate(cobro.anulado_at) }}
+                </p>
+                <p v-if="cobro.anulacion_motivo">
+                    <span class="font-semibold">Motivo:</span> {{ cobro.anulacion_motivo }}
+                </p>
             </div>
 
             <!-- Receipt Meta Info -->

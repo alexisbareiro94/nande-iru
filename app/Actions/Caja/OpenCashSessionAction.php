@@ -68,6 +68,7 @@ class OpenCashSessionAction
                 'total_ingresos_efectivo' => 0,
                 'total_ingresos_otros' => 0,
                 'total_egresos_efectivo' => 0,
+                'total_egresos_otros' => 0,
                 'saldo_esperado_efectivo' => $montoApertura,
                 'estado' => EstadoSesionCaja::Abierta,
                 'observaciones' => isset($data['observaciones']) ? trim((string) $data['observaciones']) : null,

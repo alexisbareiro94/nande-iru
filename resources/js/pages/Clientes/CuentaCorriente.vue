@@ -486,6 +486,7 @@ const totalAbonado = computed(() => {
                                 <th class="px-4 py-3">N° Recibo</th>
                                 <th class="px-4 py-3">Cajero / Operador</th>
                                 <th class="px-4 py-3">Formas de Pago</th>
+                                <th class="px-4 py-3 text-center">Estado</th>
                                 <th class="px-4 py-3 text-right">Monto Total</th>
                                 <th class="px-4 py-3 text-center">Acción</th>
                             </tr>
@@ -506,7 +507,18 @@ const totalAbonado = computed(() => {
                                         </span>
                                     </div>
                                 </td>
-                                <td class="px-4 py-3 text-right font-extrabold text-emerald-700">
+                                <td class="px-4 py-3 text-center">
+                                    <span
+                                        class="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase"
+                                        :class="cob.estado === 'anulado' ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'"
+                                    >
+                                        {{ cob.estado === 'anulado' ? 'Anulado' : 'Confirmado' }}
+                                    </span>
+                                </td>
+                                <td
+                                    class="px-4 py-3 text-right font-extrabold"
+                                    :class="cob.estado === 'anulado' ? 'text-red-500 line-through' : 'text-emerald-700'"
+                                >
                                     {{ formatGs(cob.monto_total_cobrado) }}
                                 </td>
                                 <td class="px-4 py-3 text-center">
@@ -519,7 +531,7 @@ const totalAbonado = computed(() => {
                                 </td>
                             </tr>
                             <tr v-if="cobros.length === 0">
-                                <td colspan="6" class="py-12 text-center text-[#757575]">
+                                <td colspan="7" class="py-12 text-center text-[#757575]">
                                     No se registran cobros previos en el historial de este cliente.
                                 </td>
                             </tr>

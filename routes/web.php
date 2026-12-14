@@ -179,6 +179,14 @@ Route::middleware(['auth', 'tenant'])->group(function (): void {
         Route::post('caja/ordenes/{orden}/acumular', [CajaController::class, 'accumulateCharge'])->name('caja.orders.accumulate');
         Route::post('caja/ordenes/{orden}/descuento', [CajaController::class, 'applyDiscount'])->name('caja.orders.discount');
         Route::get('caja/cobros/{cobro}/recibo', [CajaController::class, 'receipt'])->name('caja.receipt');
+        Route::post('caja/cobros/{cobro}/anular', [CajaController::class, 'cancelSale'])->name('caja.sales.cancel')->whereNumber('cobro');
+    });
+
+    // Eliminación sin rastro de ventas (estrictamente solo Administrador)
+    Route::middleware('role:admin')->group(function (): void {
+        Route::delete('caja/cobros/{cobro}/eliminar-sin-rastro', [CajaController::class, 'destroySaleWithoutTrace'])
+            ->name('caja.sales.destroy-without-trace')
+            ->whereNumber('cobro');
     });
 
     // Fase 6: Cuentas Corrientes y Facturación Tradicional (Cajero y Admin)

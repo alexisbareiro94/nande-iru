@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Actions\Caja\AccumulateCustomerChargeAction;
 use App\Actions\Caja\ApplyOrderDiscountAction;
+use App\Actions\Caja\CancelSaleAction;
 use App\Actions\Caja\CloseCashRegisterAction;
+use App\Actions\Caja\DeleteSaleWithoutTraceAction;
 use App\Actions\Caja\OpenCashSessionAction;
 use App\Actions\Caja\ProcessCashRegisterPaymentAction;
 use App\Actions\Caja\RecordManualCashMovementAction;
@@ -13,7 +15,9 @@ use App\Actions\Taller\CreateQuickServiceAction;
 use App\Enums\EstadoOperativoOrden;
 use App\Enums\EstadoPagoOrden;
 use App\Enums\EstadoSesionCaja;
+use App\Enums\MetodoPago;
 use App\Http\Requests\Caja\ApplyDiscountRequest;
+use App\Http\Requests\Caja\CancelSaleRequest;
 use App\Http\Requests\Caja\CloseCashRegisterRequest;
 use App\Http\Requests\Caja\ManualMovementRequest;
 use App\Http\Requests\Caja\OpenCashSessionRequest;
@@ -23,11 +27,13 @@ use App\Models\Caja;
 use App\Models\CatalogoServicio;
 use App\Models\Cliente;
 use App\Models\Cobro;
+use App\Models\MovimientoCaja;
 use App\Models\Orden;
 use App\Models\Producto;
 use App\Models\SesionCaja;
 use App\Models\User;
 use App\Models\Vehiculo;
+use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -70,29 +76,75 @@ class CajaController extends Controller
             ->orderByDesc('id')
             ->get();
 
-        // Recibos / cobros recientes
+        // Recibos / cobros recientes (se envían los últimos 50 para permitir filtro entre sesión actual e historial)
         $cobrosRecientes = Cobro::where('tenant_id', $tenantId)
-            ->when($sesionActiva, function ($q) use ($sesionActiva): void {
-                $q->where('sesion_caja_id', $sesionActiva->id);
-            })
             ->with([
                 'cliente:id,nombre_razon_social,ruc_ci',
                 'metodos',
-                'imputaciones.orden:id,numero_orden,total_general',
+                'imputaciones.orden:id,numero_orden,total_general,estado_operativo',
+                'imputaciones.factura:id,establecimiento,punto_expedicion,numero_factura,estado',
+                'sesionCaja.caja:id,nombre',
                 'creator:id,name',
+                'anulador:id,name',
             ])
             ->orderByDesc('id')
-            ->take(25)
+            ->take(50)
             ->get();
 
-        // Movimientos de caja de la sesión activa
-        $movimientosRecientes = $sesionActiva !== null
-            ? $sesionActiva->movimientos()
+        // Movimientos de caja de la sesión activa con referencia enriquecida a ventas/devoluciones
+        $movimientosRecientes = collect();
+        if ($sesionActiva !== null) {
+            $movimientosRecientes = $sesionActiva->movimientos()
                 ->with('creator:id,name')
                 ->orderByDesc('id')
-                ->take(30)
-                ->get()
-            : [];
+                ->take(50)
+                ->get();
+
+            $cobroIds = $movimientosRecientes
+                ->filter(fn ($mov): bool => $mov instanceof MovimientoCaja && in_array($mov->origen_type, ['cobro', Cobro::class], true) && $mov->origen_id !== null)
+                ->pluck('origen_id')
+                ->unique()
+                ->values()
+                ->all();
+
+            if (! empty($cobroIds)) {
+                $cobrosRef = Cobro::where('tenant_id', $tenantId)
+                    ->whereIn('id', $cobroIds)
+                    ->with(['cliente:id,nombre_razon_social', 'imputaciones.orden:id,numero_orden'])
+                    ->get()
+                    ->keyBy('id');
+
+                $movimientosRecientes->each(function ($mov) use ($cobrosRef): void {
+                    if (! $mov instanceof MovimientoCaja || ! in_array($mov->origen_type, ['cobro', Cobro::class], true) || $mov->origen_id === null) {
+                        return;
+                    }
+
+                    /** @var Cobro|null $cobroRef */
+                    $cobroRef = $cobrosRef->get($mov->origen_id);
+                    if ($cobroRef === null) {
+                        return;
+                    }
+
+                    $metodoDev = $cobroRef->metodo_devolucion instanceof MetodoPago
+                        ? $cobroRef->metodo_devolucion->value
+                        : $cobroRef->metodo_devolucion;
+
+                    $mov->setAttribute('cobro_referencia', [
+                        'id' => $cobroRef->id,
+                        'numero_recibo' => $cobroRef->numero_recibo,
+                        'estado' => $cobroRef->estado,
+                        'cliente_nombre' => $cobroRef->cliente?->nombre_razon_social ?? 'Consumidor Final',
+                        'numeros_orden' => $cobroRef->imputaciones
+                            ->map(fn ($imp) => $imp->orden?->numero_orden)
+                            ->filter()
+                            ->values()
+                            ->all(),
+                        'metodo_devolucion' => $metodoDev,
+                        'referencia_devolucion' => $cobroRef->referencia_devolucion,
+                    ]);
+                });
+            }
+        }
 
         // Historial de sesiones recientes
         $historialSesiones = SesionCaja::where('tenant_id', $tenantId)
@@ -370,11 +422,66 @@ class CajaController extends Controller
             'imputaciones.orden.items.servicio',
             'sesionCaja.caja',
             'creator',
+            'anulador',
         ]);
 
         return Inertia::render('Caja/Receipt', [
             'cobro' => $cobro,
         ]);
+    }
+
+    public function cancelSale(CancelSaleRequest $request, Cobro $cobro, CancelSaleAction $action): RedirectResponse
+    {
+        $this->authorizeTenant($cobro);
+
+        /** @var User $user */
+        $user = $request->user();
+        $tenantId = (int) $user->tenant_id;
+
+        /** @var array{
+         *     sesion_caja_id: int,
+         *     metodo_devolucion: string,
+         *     referencia_devolucion?: ?string,
+         *     motivo: string,
+         *     devolver_stock?: bool
+         * } $validated */
+        $validated = $request->validated();
+
+        try {
+            $cobroAnulado = $action->execute($tenantId, $user->id, $cobro, $validated);
+
+            return redirect()->route('caja.index')
+                ->with('success', "Venta {$cobroAnulado->numero_recibo} anulada y devolución registrada en caja por ".number_format((float) $cobroAnulado->monto_total_cobrado, 0, ',', '.').' Gs.');
+        } catch (DomainException $e) {
+            return redirect()->back()
+                ->with('error', $e->getMessage());
+        }
+    }
+
+    public function destroySaleWithoutTrace(Request $request, Cobro $cobro, DeleteSaleWithoutTraceAction $action): RedirectResponse
+    {
+        $this->authorizeTenant($cobro);
+
+        /** @var User $user */
+        $user = $request->user();
+        if (! $user->isAdmin()) {
+            abort(403, 'Solo un administrador puede eliminar ventas sin rastro.');
+        }
+
+        $tenantId = (int) $user->tenant_id;
+
+        try {
+            $deletedInfo = $action->execute($tenantId, $user, $cobro);
+            $ordenesText = ! empty($deletedInfo['numeros_orden'])
+                ? ' (Orden #'.implode(', #', $deletedInfo['numeros_orden']).')'
+                : '';
+
+            return redirect()->route('caja.index')
+                ->with('success', "Venta {$deletedInfo['numero_recibo']}{$ordenesText} eliminada por completo sin dejar rastro.");
+        } catch (DomainException $e) {
+            return redirect()->back()
+                ->with('error', $e->getMessage());
+        }
     }
 
     private function authorizeTenant(object $model): void

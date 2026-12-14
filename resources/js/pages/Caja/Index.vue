@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { cancelSale, destroySaleWithoutTrace } from '@/actions/App/Http/Controllers/CajaController';
 import AppIcon from '../../components/ui/AppIcon.vue';
 import Modal from '../../components/ui/Modal.vue';
+import { usePermissions } from '../../composables/usePermissions';
 import AppLayout from '../../layouts/AppLayout.vue';
 import type {
     Caja,
@@ -30,6 +32,7 @@ export interface PostCobroData {
 }
 
 const page = usePage();
+const { isAdmin } = usePermissions();
 
 const props = defineProps<{
     sesionActiva: SesionCaja | null;
@@ -1005,6 +1008,144 @@ const submitQuickService = () => {
         },
     });
 };
+
+// ==========================================
+// 7. ANULAR VENTA (DEVOLUCIÓN EN CAJA) Y BORRADO SIN RASTRO
+// ==========================================
+const metodoPagoLabel = (metodo: string | null | undefined): string => {
+    switch (metodo) {
+        case 'efectivo':
+            return 'Efectivo';
+        case 'transferencia':
+            return 'Transferencia Bancaria';
+        case 'pos_debito':
+            return 'POS Débito';
+        case 'pos_credito':
+            return 'POS Crédito';
+        case 'qr':
+            return 'Pago QR';
+        case 'cheque':
+            return 'Cheque';
+        case 'mixto':
+            return 'Mixto';
+        default:
+            return metodo ? metodo.replace(/_/g, ' ') : '-';
+    }
+};
+
+const searchCobros = ref('');
+const soloSesionActualCobros = ref(Boolean(props.sesionActiva));
+
+const filteredCobros = computed(() => {
+    let lista = props.cobrosRecientes;
+
+    if (soloSesionActualCobros.value && props.sesionActiva) {
+        lista = lista.filter(c => Number(c.sesion_caja_id) === Number(props.sesionActiva!.id));
+    }
+
+    const q = searchCobros.value.trim().toLowerCase();
+    if (!q) {
+        return lista;
+    }
+
+    return lista.filter(c => {
+        const recibo = (c.numero_recibo || '').toLowerCase();
+        const cli = (c.cliente?.nombre_razon_social || '').toLowerCase();
+        const ruc = (c.cliente?.ruc_ci || '').toLowerCase();
+        const ordenes = (c.imputaciones || []).map(i => (i.orden?.numero_orden || '').toLowerCase()).join(' ');
+        return recibo.includes(q) || cli.includes(q) || ruc.includes(q) || ordenes.includes(q);
+    });
+});
+
+const isCancelSaleModalOpen = ref(false);
+const selectedCobroForCancel = ref<Cobro | null>(null);
+const cancelSaleForm = useForm({
+    sesion_caja_id: props.sesionActiva?.id || 0,
+    metodo_devolucion: 'efectivo' as 'efectivo' | 'transferencia' | 'pos_debito' | 'pos_credito' | 'qr' | 'cheque',
+    referencia_devolucion: '',
+    motivo: '',
+    devolver_stock: true,
+});
+
+const devolucionMetodos = [
+    { value: 'efectivo', label: 'Efectivo (Gaveta)', desc: 'Descuenta del efectivo físico en caja' },
+    { value: 'transferencia', label: 'Transferencia Bancaria', desc: 'Registra salida bancaria sin tocar gaveta' },
+    { value: 'qr', label: 'Pago QR', desc: 'Devolución vía billetera/QR' },
+    { value: 'pos_debito', label: 'POS Débito', desc: 'Reverso o devolución a tarjeta débito' },
+    { value: 'pos_credito', label: 'POS Crédito', desc: 'Reverso o devolución a tarjeta crédito' },
+    { value: 'cheque', label: 'Cheque', desc: 'Devolución con cheque emitido' },
+] as const;
+
+const openCancelSaleModal = (cobro: Cobro) => {
+    if (!props.sesionActiva) {
+        alert('Debe tener una sesión de caja abierta para registrar una devolución.');
+        return;
+    }
+    selectedCobroForCancel.value = cobro;
+    cancelSaleForm.reset();
+    cancelSaleForm.clearErrors();
+    cancelSaleForm.sesion_caja_id = props.sesionActiva.id;
+
+    // Preseleccionar el método principal original si fue único y no mixto
+    const primerMetodo = cobro.metodos && cobro.metodos.length === 1 ? cobro.metodos[0].metodo_pago : 'efectivo';
+    cancelSaleForm.metodo_devolucion = (
+        ['efectivo', 'transferencia', 'pos_debito', 'pos_credito', 'qr', 'cheque'].includes(primerMetodo)
+            ? primerMetodo
+            : 'efectivo'
+    ) as typeof cancelSaleForm.metodo_devolucion;
+    cancelSaleForm.referencia_devolucion = '';
+    cancelSaleForm.motivo = '';
+    cancelSaleForm.devolver_stock = true;
+    isCancelSaleModalOpen.value = true;
+};
+
+const efectivoInsuficienteDevolucion = computed(() => {
+    if (!selectedCobroForCancel.value || !props.sesionActiva || cancelSaleForm.metodo_devolucion !== 'efectivo') {
+        return false;
+    }
+    return Number(selectedCobroForCancel.value.monto_total_cobrado) > Number(props.sesionActiva.saldo_esperado_efectivo);
+});
+
+const submitCancelSale = () => {
+    if (!selectedCobroForCancel.value || !props.sesionActiva) return;
+    cancelSaleForm.sesion_caja_id = props.sesionActiva.id;
+    cancelSaleForm.post(cancelSale.url(selectedCobroForCancel.value.id), {
+        preserveScroll: true,
+        onSuccess: (pageResp: any) => {
+            const err = pageResp?.props?.flash?.error;
+            if (!err) {
+                isCancelSaleModalOpen.value = false;
+                selectedCobroForCancel.value = null;
+                cancelSaleForm.reset();
+            }
+        },
+    });
+};
+
+const isDeleteSaleModalOpen = ref(false);
+const selectedCobroForDelete = ref<Cobro | null>(null);
+const isDeletingSale = ref(false);
+
+const openDeleteSaleModal = (cobro: Cobro) => {
+    if (!isAdmin.value) return;
+    selectedCobroForDelete.value = cobro;
+    isDeleteSaleModalOpen.value = true;
+};
+
+const submitDeleteSaleWithoutTrace = () => {
+    if (!selectedCobroForDelete.value || !isAdmin.value || isDeletingSale.value) return;
+    isDeletingSale.value = true;
+    router.delete(destroySaleWithoutTrace.url(selectedCobroForDelete.value.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+            isDeleteSaleModalOpen.value = false;
+            selectedCobroForDelete.value = null;
+        },
+        onFinish: () => {
+            isDeletingSale.value = false;
+        },
+    });
+};
 </script>
 
 <template>
@@ -1154,7 +1295,7 @@ const submitQuickService = () => {
                 <!-- 4. Egresos Efectivo -->
                 <div class="rounded-xl border border-[#E5E5E5] bg-white p-4 shadow-sm">
                     <div class="flex items-center justify-between text-[#757575]">
-                        <span class="text-[11px] font-bold uppercase tracking-wider">Retiros / Gastos</span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider">Retiros / Devoluciones</span>
                         <AppIcon name="arrow-up" class-name="h-4 w-4 text-red-600" />
                     </div>
                     <p class="mt-2 text-xl font-bold text-red-600">
@@ -1162,6 +1303,12 @@ const submitQuickService = () => {
                     </p>
                     <p class="mt-1 text-[11px] text-[#757575]">
                         Salidas de gaveta
+                    </p>
+                    <p
+                        v-if="Number(sesionActiva.total_egresos_otros || 0) > 0"
+                        class="mt-0.5 text-[11px] font-semibold text-amber-700"
+                    >
+                        Transf./Otros: - {{ formatGs(sesionActiva.total_egresos_otros) }}
                     </p>
                 </div>
 
@@ -1382,6 +1529,37 @@ const submitQuickService = () => {
 
             <!-- TAB 2: RECIBOS EMITIDOS -->
             <div v-if="activeTab === 'recibos'" class="space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div class="relative w-full sm:w-96">
+                        <AppIcon name="search" class-name="absolute left-3.5 top-3 h-4 w-4 text-[#757575]" />
+                        <input
+                            v-model="searchCobros"
+                            type="text"
+                            placeholder="Buscar por Nro. Recibo, Orden o Cliente..."
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-white pl-10 pr-4 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                        />
+                    </div>
+
+                    <div v-if="sesionActiva" class="inline-flex rounded-xl border border-[#E5E5E5] bg-white p-1 text-xs font-semibold">
+                        <button
+                            type="button"
+                            class="rounded-lg px-3 py-1.5 transition-colors"
+                            :class="soloSesionActualCobros ? 'bg-[#221BE7] text-white' : 'text-[#757575] hover:text-[#1A1A1A]'"
+                            @click="soloSesionActualCobros = true"
+                        >
+                            Sesión Actual
+                        </button>
+                        <button
+                            type="button"
+                            class="rounded-lg px-3 py-1.5 transition-colors"
+                            :class="!soloSesionActualCobros ? 'bg-[#221BE7] text-white' : 'text-[#757575] hover:text-[#1A1A1A]'"
+                            @click="soloSesionActualCobros = false"
+                        >
+                            Últimas Ventas ({{ cobrosRecientes.length }})
+                        </button>
+                    </div>
+                </div>
+
                 <div class="rounded-xl border border-[#E5E5E5] bg-white shadow-sm overflow-hidden">
                     <div class="overflow-x-auto">
                         <table class="w-full text-left text-sm text-[#1A1A1A]">
@@ -1391,19 +1569,28 @@ const submitQuickService = () => {
                                     <th class="px-5 py-3">Fecha y Hora</th>
                                     <th class="px-5 py-3">Cliente</th>
                                     <th class="px-5 py-3">Desglose Métodos de Pago</th>
-                                    <th class="px-5 py-3">Órdenes Canceladas</th>
+                                    <th class="px-5 py-3">Órdenes / Estado</th>
                                     <th class="px-5 py-3 text-right">Monto Total</th>
-                                    <th class="px-5 py-3 text-center">Ticket</th>
+                                    <th class="px-5 py-3 text-center">Acciones</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-[#E5E5E5]">
                                 <tr
-                                    v-for="cobro in cobrosRecientes"
+                                    v-for="cobro in filteredCobros"
                                     :key="cobro.id"
                                     class="hover:bg-[#F5F5F5]/60 transition-colors"
+                                    :class="cobro.estado === 'anulado' ? 'bg-red-50/30' : ''"
                                 >
-                                    <td class="whitespace-nowrap px-5 py-3.5 font-mono font-bold text-xs text-[#221BE7]">
-                                        {{ cobro.numero_recibo }}
+                                    <td class="whitespace-nowrap px-5 py-3.5 font-mono font-bold text-xs">
+                                        <span :class="cobro.estado === 'anulado' ? 'text-red-600 line-through' : 'text-[#221BE7]'">
+                                            {{ cobro.numero_recibo }}
+                                        </span>
+                                        <span
+                                            v-if="cobro.sesion_caja?.caja?.nombre"
+                                            class="block font-sans text-[10px] font-normal text-[#757575]"
+                                        >
+                                            {{ cobro.sesion_caja.caja.nombre }}
+                                        </span>
                                     </td>
                                     <td class="whitespace-nowrap px-5 py-3.5 text-xs text-[#757575]">
                                         {{ formatDate(cobro.fecha_cobro) }}
@@ -1418,33 +1605,80 @@ const submitQuickService = () => {
                                                 :key="m.id"
                                                 class="rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-semibold text-neutral-800"
                                             >
-                                                {{ m.metodo_pago }}: {{ formatGs(m.monto) }}
+                                                {{ metodoPagoLabel(m.metodo_pago) }}: {{ formatGs(m.monto) }}
                                             </span>
                                         </div>
                                     </td>
-                                    <td class="px-5 py-3.5 text-xs text-[#757575]">
-                                        <span v-for="imp in cobro.imputaciones" :key="imp.id" class="mr-1">
-                                            #{{ imp.orden?.numero_orden }} ({{ formatGs(imp.monto_imputado) }})
-                                        </span>
+                                    <td class="px-5 py-3.5 text-xs text-[#757575] space-y-1">
+                                        <div>
+                                            <span v-for="imp in cobro.imputaciones" :key="imp.id" class="mr-1.5 font-mono font-semibold text-[#1A1A1A]">
+                                                #{{ imp.orden?.numero_orden }}
+                                            </span>
+                                        </div>
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <span
+                                                class="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase"
+                                                :class="cobro.estado === 'anulado' ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'"
+                                            >
+                                                {{ cobro.estado === 'anulado' ? 'Anulado' : 'Confirmado' }}
+                                            </span>
+                                            <span
+                                                v-if="cobro.estado === 'anulado' && cobro.metodo_devolucion"
+                                                class="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800"
+                                            >
+                                                Devuelto vía {{ metodoPagoLabel(cobro.metodo_devolucion) }}
+                                                <template v-if="cobro.referencia_devolucion"> ({{ cobro.referencia_devolucion }})</template>
+                                            </span>
+                                        </div>
+                                        <p v-if="cobro.estado === 'anulado' && cobro.anulacion_motivo" class="text-[11px] text-red-700 italic">
+                                            Motivo: {{ cobro.anulacion_motivo }}
+                                        </p>
                                     </td>
-                                    <td class="whitespace-nowrap px-5 py-3.5 text-right font-bold text-[#1A1A1A]">
+                                    <td
+                                        class="whitespace-nowrap px-5 py-3.5 text-right font-bold"
+                                        :class="cobro.estado === 'anulado' ? 'text-red-500 line-through' : 'text-[#1A1A1A]'"
+                                    >
                                         {{ formatGs(cobro.monto_total_cobrado) }}
                                     </td>
                                     <td class="whitespace-nowrap px-5 py-3.5 text-center">
-                                        <Link
-                                            :href="`/caja/cobros/${cobro.id}/recibo`"
-                                            class="inline-flex items-center gap-1 rounded-lg border border-[#E5E5E5] px-2.5 py-1 text-xs font-semibold text-[#1A1A1A] hover:bg-[#F5F5F5] transition-colors"
-                                            target="_blank"
-                                        >
-                                            <AppIcon name="file-text" class-name="h-3.5 w-3.5 text-[#221BE7]" />
-                                            <span>Imprimir</span>
-                                        </Link>
+                                        <div class="inline-flex items-center gap-1.5">
+                                            <Link
+                                                :href="`/caja/cobros/${cobro.id}/recibo`"
+                                                class="inline-flex items-center gap-1 rounded-lg border border-[#E5E5E5] px-2.5 py-1 text-xs font-semibold text-[#1A1A1A] hover:bg-[#F5F5F5] transition-colors"
+                                                target="_blank"
+                                            >
+                                                <AppIcon name="file-text" class-name="h-3.5 w-3.5 text-[#221BE7]" />
+                                                <span>Imprimir</span>
+                                            </Link>
+
+                                            <button
+                                                v-if="cobro.estado === 'confirmado' && sesionActiva"
+                                                type="button"
+                                                class="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100 transition-colors"
+                                                title="Anular venta y registrar devolución en caja"
+                                                @click="openCancelSaleModal(cobro)"
+                                            >
+                                                <AppIcon name="refresh-cw" class-name="h-3.5 w-3.5" />
+                                                <span>Anular</span>
+                                            </button>
+
+                                            <button
+                                                v-if="isAdmin"
+                                                type="button"
+                                                class="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100 transition-colors"
+                                                title="Eliminar venta completamente sin dejar rastro (Solo Admin)"
+                                                @click="openDeleteSaleModal(cobro)"
+                                            >
+                                                <AppIcon name="trash" class-name="h-3.5 w-3.5" />
+                                                <span>Borrar</span>
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
 
-                                <tr v-if="cobrosRecientes.length === 0">
+                                <tr v-if="filteredCobros.length === 0">
                                     <td colspan="7" class="px-5 py-10 text-center text-xs text-[#757575]">
-                                        No se han registrado cobros en esta sesión de caja todavía.
+                                        No se encontraron cobros o ventas registradas para este filtro.
                                     </td>
                                 </tr>
                             </tbody>
@@ -1461,9 +1695,9 @@ const submitQuickService = () => {
                             <thead class="border-b border-[#E5E5E5] bg-[#F5F5F5] text-xs font-semibold uppercase tracking-wider text-[#757575]">
                                 <tr>
                                     <th class="px-5 py-3">Tipo</th>
-                                    <th class="px-5 py-3">Concepto / Motivo</th>
+                                    <th class="px-5 py-3">Concepto / Referencia de Venta</th>
                                     <th class="px-5 py-3">Categoría</th>
-                                    <th class="px-5 py-3">Medio de Pago</th>
+                                    <th class="px-5 py-3">Medio / Devolución</th>
                                     <th class="px-5 py-3">Hora</th>
                                     <th class="px-5 py-3 text-right">Monto</th>
                                 </tr>
@@ -1473,6 +1707,7 @@ const submitQuickService = () => {
                                     v-for="mov in movimientosRecientes"
                                     :key="mov.id"
                                     class="hover:bg-[#F5F5F5]/60 transition-colors"
+                                    :class="mov.categoria_movimiento === 'devolucion_venta' ? 'bg-red-50/30' : ''"
                                 >
                                     <td class="whitespace-nowrap px-5 py-3 font-semibold text-xs">
                                         <span
@@ -1481,17 +1716,43 @@ const submitQuickService = () => {
                                                 mov.tipo === 'ingreso' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
                                             ]"
                                         >
-                                            {{ mov.tipo }}
+                                            {{ mov.tipo === 'ingreso' ? 'Ingreso' : 'Salida' }}
                                         </span>
                                     </td>
-                                    <td class="px-5 py-3 text-xs font-medium text-[#1A1A1A]">
-                                        {{ mov.concepto }}
+                                    <td class="px-5 py-3 text-xs font-medium text-[#1A1A1A] space-y-1">
+                                        <p>{{ mov.concepto }}</p>
+                                        <div v-if="mov.cobro_referencia" class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                            <span class="rounded bg-[#221BE7]/10 px-2 py-0.5 font-mono text-[10px] font-bold text-[#221BE7]">
+                                                Recibo {{ mov.cobro_referencia.numero_recibo }}
+                                            </span>
+                                            <span
+                                                v-for="numOrd in mov.cobro_referencia.numeros_orden"
+                                                :key="numOrd"
+                                                class="rounded bg-neutral-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#1A1A1A]"
+                                            >
+                                                Orden #{{ numOrd }}
+                                            </span>
+                                            <span
+                                                v-if="mov.cobro_referencia.referencia_devolucion && mov.categoria_movimiento === 'devolucion_venta'"
+                                                class="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800"
+                                            >
+                                                Ref. Dev: {{ mov.cobro_referencia.referencia_devolucion }}
+                                            </span>
+                                        </div>
                                     </td>
-                                    <td class="px-5 py-3 text-xs text-[#757575] capitalize">
-                                        {{ mov.categoria_movimiento.replace('_', ' ') }}
+                                    <td class="px-5 py-3 text-xs">
+                                        <span
+                                            v-if="mov.categoria_movimiento === 'devolucion_venta'"
+                                            class="inline-flex items-center rounded-full bg-red-100 px-2.5 py-0.5 text-[10px] font-bold uppercase text-red-700"
+                                        >
+                                            Devolución Venta
+                                        </span>
+                                        <span v-else class="text-[#757575] capitalize">
+                                            {{ mov.categoria_movimiento.replace(/_/g, ' ') }}
+                                        </span>
                                     </td>
-                                    <td class="px-5 py-3 text-xs capitalize text-neutral-700">
-                                        {{ mov.metodo_pago }}
+                                    <td class="px-5 py-3 text-xs text-neutral-700">
+                                        <span class="font-semibold">{{ metodoPagoLabel(mov.metodo_pago) }}</span>
                                     </td>
                                     <td class="px-5 py-3 text-xs text-[#757575]">
                                         {{ formatDate(mov.created_at) }}
@@ -3528,6 +3789,202 @@ const submitQuickService = () => {
                             <span>Finalizar sin Factura</span>
                         </button>
                     </div>
+                </div>
+            </div>
+        </Modal>
+
+        <!-- ========================================== -->
+        <!-- MODAL: ANULAR VENTA Y REGISTRAR DEVOLUCIÓN -->
+        <!-- ========================================== -->
+        <Modal :show="isCancelSaleModalOpen" max-width="lg" @close="isCancelSaleModalOpen = false">
+            <div v-if="selectedCobroForCancel" class="p-6 space-y-4">
+                <div class="border-b border-[#E5E5E5] pb-3 flex items-start gap-3">
+                    <div class="rounded-xl bg-amber-100 p-2 text-amber-700 shrink-0">
+                        <AppIcon name="refresh-cw" class-name="h-5 w-5" />
+                    </div>
+                    <div>
+                        <h2 class="text-base font-bold text-[#1A1A1A]">
+                            Anular Venta y Registrar Devolución
+                        </h2>
+                        <p class="text-xs text-[#757575] mt-0.5">
+                            Se asentará una salida de caja referenciando al Recibo <strong class="font-mono text-[#1A1A1A]">{{ selectedCobroForCancel.numero_recibo }}</strong>.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Resumen de la venta a devolver -->
+                <div class="rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] p-3.5 text-xs space-y-1.5">
+                    <div class="flex justify-between">
+                        <span class="text-[#757575]">Cliente:</span>
+                        <span class="font-bold text-[#1A1A1A]">{{ selectedCobroForCancel.cliente?.nombre_razon_social || 'Consumidor Final' }}</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-[#757575]">Orden(es) referenciada(s):</span>
+                        <span class="font-mono font-bold text-[#221BE7]">
+                            <span v-for="(imp, idx) in selectedCobroForCancel.imputaciones" :key="imp.id">
+                                {{ idx > 0 ? ', ' : '' }}#{{ imp.orden?.numero_orden }}
+                            </span>
+                        </span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-[#757575]">Cobro original:</span>
+                        <span class="font-medium text-[#1A1A1A]">
+                            {{ (selectedCobroForCancel.metodos || []).map(m => `${metodoPagoLabel(m.metodo_pago)} (${formatGs(m.monto)})`).join(' + ') }}
+                        </span>
+                    </div>
+                    <div class="flex justify-between border-t border-[#E5E5E5] pt-1.5 text-sm font-extrabold">
+                        <span class="text-red-700">Monto a Devolver:</span>
+                        <span class="text-red-600">{{ formatGs(selectedCobroForCancel.monto_total_cobrado) }}</span>
+                    </div>
+                </div>
+
+                <form @submit.prevent="submitCancelSale" class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A] mb-2">
+                            Método de Devolución al Cliente
+                        </label>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <button
+                                v-for="op in devolucionMetodos"
+                                :key="op.value"
+                                type="button"
+                                class="flex flex-col items-start rounded-xl border p-2.5 text-left transition-all"
+                                :class="cancelSaleForm.metodo_devolucion === op.value
+                                    ? 'border-[#221BE7] bg-[#221BE7]/5 ring-1 ring-[#221BE7]'
+                                    : 'border-[#E5E5E5] bg-white hover:bg-[#F5F5F5]'"
+                                @click="cancelSaleForm.metodo_devolucion = op.value"
+                            >
+                                <span class="text-xs font-bold text-[#1A1A1A]">{{ op.label }}</span>
+                                <span class="text-[10px] text-[#757575]">{{ op.desc }}</span>
+                            </button>
+                        </div>
+                        <p v-if="cancelSaleForm.errors.metodo_devolucion" class="mt-1 text-xs text-red-600">
+                            {{ cancelSaleForm.errors.metodo_devolucion }}
+                        </p>
+                    </div>
+
+                    <!-- Aviso sobre gaveta física -->
+                    <div
+                        v-if="cancelSaleForm.metodo_devolucion === 'efectivo' && sesionActiva"
+                        class="rounded-xl border p-3 text-xs"
+                        :class="efectivoInsuficienteDevolucion ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-900'"
+                    >
+                        <p class="font-bold">
+                            Efectivo esperado actual en gaveta: {{ formatGs(sesionActiva.saldo_esperado_efectivo) }}
+                        </p>
+                        <p v-if="efectivoInsuficienteDevolucion" class="mt-0.5 font-semibold">
+                            Saldo insuficiente en gaveta para devolver en efectivo. Seleccione Transferencia Bancaria o registre un aporte de efectivo.
+                        </p>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
+                            N° de Referencia / Comprobante de Devolución (Opcional)
+                        </label>
+                        <input
+                            v-model="cancelSaleForm.referencia_devolucion"
+                            type="text"
+                            placeholder="Ej: Nro. de transferencia bancaria, alias, comprobante..."
+                            class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2 text-xs text-[#1A1A1A] focus:border-[#221BE7] focus:bg-white"
+                        />
+                        <p v-if="cancelSaleForm.errors.referencia_devolucion" class="mt-1 text-xs text-red-600">
+                            {{ cancelSaleForm.errors.referencia_devolucion }}
+                        </p>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
+                            Motivo de Anulación / Devolución
+                        </label>
+                        <textarea
+                            v-model="cancelSaleForm.motivo"
+                            rows="2"
+                            placeholder="Explique por qué se anula la venta y se devuelve el dinero..."
+                            class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] p-3 text-xs text-[#1A1A1A] focus:border-[#221BE7] focus:bg-white"
+                            required
+                        ></textarea>
+                        <p v-if="cancelSaleForm.errors.motivo" class="mt-1 text-xs text-red-600">
+                            {{ cancelSaleForm.errors.motivo }}
+                        </p>
+                    </div>
+
+                    <label class="flex items-center gap-2 rounded-xl border border-[#E5E5E5] bg-[#F5F5F5]/60 px-3 py-2.5 text-xs font-medium text-[#1A1A1A] cursor-pointer">
+                        <input
+                            v-model="cancelSaleForm.devolver_stock"
+                            type="checkbox"
+                            class="rounded border-[#E5E5E5] text-[#221BE7] focus:ring-[#221BE7]"
+                        />
+                        <span>Reingresar productos de la venta al stock del inventario (Kardex)</span>
+                    </label>
+
+                    <div class="flex items-center justify-end gap-3 pt-3 border-t border-[#E5E5E5]">
+                        <button
+                            type="button"
+                            class="rounded-xl border border-[#E5E5E5] px-4 py-2 text-xs font-semibold text-[#1A1A1A] hover:bg-[#F5F5F5]"
+                            @click="isCancelSaleModalOpen = false"
+                        >
+                            Cancelar
+                        </button>
+                        <button
+                            type="submit"
+                            :disabled="cancelSaleForm.processing || efectivoInsuficienteDevolucion"
+                            class="rounded-xl bg-amber-600 px-5 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50 transition-colors"
+                        >
+                            {{ cancelSaleForm.processing ? 'Procesando Devolución...' : 'Confirmar Anulación y Devolución' }}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </Modal>
+
+        <!-- ========================================== -->
+        <!-- MODAL: BORRAR VENTA SIN RASTRO (SOLO ADMIN)-->
+        <!-- ========================================== -->
+        <Modal :show="isDeleteSaleModalOpen" max-width="md" @close="isDeleteSaleModalOpen = false">
+            <div v-if="selectedCobroForDelete && isAdmin" class="p-6 space-y-4">
+                <div class="border-b border-[#E5E5E5] pb-3 flex items-start gap-3">
+                    <div class="rounded-xl bg-red-100 p-2 text-red-700 shrink-0">
+                        <AppIcon name="alert-triangle" class-name="h-5 w-5" />
+                    </div>
+                    <div>
+                        <h2 class="text-base font-bold text-red-700">
+                            Eliminar Venta Sin Rastro
+                        </h2>
+                        <p class="text-xs text-[#757575] mt-0.5">
+                            Acción exclusiva de Administrador. Desaparecerá por completo del sistema.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-900 space-y-2">
+                    <p class="font-bold">
+                        Está por eliminar permanentemente la venta <span class="font-mono">{{ selectedCobroForDelete.numero_recibo }}</span> por {{ formatGs(selectedCobroForDelete.monto_total_cobrado) }}.
+                    </p>
+                    <ul class="list-disc pl-4 space-y-1 text-[11px]">
+                        <li><strong>No</strong> registrará ningún movimiento de devolución en caja.</li>
+                        <li>Eliminará el cobro, la(s) orden(es) asociadas, movimientos de caja, movimientos de stock y registros de auditoría.</li>
+                        <li>Restaurará el stock de productos y revertirá los totales de la sesión de caja original como si la venta nunca hubiera existido.</li>
+                        <li>Esta operación es irreversible.</li>
+                    </ul>
+                </div>
+
+                <div class="flex items-center justify-end gap-3 pt-2 border-t border-[#E5E5E5]">
+                    <button
+                        type="button"
+                        class="rounded-xl border border-[#E5E5E5] px-4 py-2 text-xs font-semibold text-[#1A1A1A] hover:bg-[#F5F5F5]"
+                        @click="isDeleteSaleModalOpen = false"
+                    >
+                        Cancelar
+                    </button>
+                    <button
+                        type="button"
+                        :disabled="isDeletingSale"
+                        class="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-5 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50 transition-colors"
+                        @click="submitDeleteSaleWithoutTrace"
+                    >
+                        <AppIcon name="trash" class-name="h-4 w-4" />
+                        <span>{{ isDeletingSale ? 'Eliminando...' : 'Eliminar Sin Rastro' }}</span>
+                    </button>
                 </div>
             </div>
         </Modal>

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\MetodoPago;
 use App\Models\Concerns\Auditable;
 use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -21,6 +22,11 @@ class Cobro extends Model
         'fecha_cobro',
         'monto_total_cobrado',
         'estado',
+        'metodo_devolucion',
+        'referencia_devolucion',
+        'anulacion_motivo',
+        'anulado_by',
+        'anulado_at',
         'observaciones',
         'created_by',
     ];
@@ -32,6 +38,8 @@ class Cobro extends Model
     {
         return [
             'fecha_cobro' => 'datetime',
+            'anulado_at' => 'datetime',
+            'metodo_devolucion' => MetodoPago::class,
             'monto_total_cobrado' => 'decimal:2',
         ];
     }
@@ -49,6 +57,11 @@ class Cobro extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function anulador(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'anulado_by');
     }
 
     public function metodos(): HasMany

@@ -530,6 +530,7 @@ export interface SesionCaja {
     total_ingresos_efectivo: number | string;
     total_ingresos_otros: number | string;
     total_egresos_efectivo: number | string;
+    total_egresos_otros?: number | string;
     saldo_esperado_efectivo: number | string;
     saldo_declarado_cierre: number | string | null;
     diferencia_arqueo: number | string | null;
@@ -561,6 +562,7 @@ export interface CobroImputacion {
     created_at: string;
     orden?: Orden;
     cobro?: Cobro;
+    factura?: Factura | null;
 }
 
 export interface Cobro {
@@ -572,6 +574,11 @@ export interface Cobro {
     fecha_cobro: string;
     monto_total_cobrado: number | string;
     estado: 'confirmado' | 'anulado';
+    metodo_devolucion?: string | null;
+    referencia_devolucion?: string | null;
+    anulacion_motivo?: string | null;
+    anulado_by?: number | null;
+    anulado_at?: string | null;
     observaciones: string | null;
     created_by: number;
     cliente?: Cliente;
@@ -579,8 +586,19 @@ export interface Cobro {
     imputaciones?: CobroImputacion[];
     sesion_caja?: SesionCaja;
     creator?: { id: number; name: string };
+    anulador?: { id: number; name: string } | null;
     created_at: string;
     updated_at: string;
+}
+
+export interface MovimientoCajaCobroReferencia {
+    id: number;
+    numero_recibo: string;
+    estado: string;
+    cliente_nombre: string;
+    numeros_orden: string[];
+    metodo_devolucion?: string | null;
+    referencia_devolucion?: string | null;
 }
 
 export interface MovimientoCaja {
@@ -597,6 +615,7 @@ export interface MovimientoCaja {
     created_by: number;
     created_at: string;
     creator?: { id: number; name: string };
+    cobro_referencia?: MovimientoCajaCobroReferencia | null;
 }
 
 export interface FacturaItem {

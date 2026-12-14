@@ -4,9 +4,12 @@ namespace App\Services;
 
 use App\Enums\EstadoGastoOperativo;
 use App\Enums\EstadoOperativoOrden;
+use App\Enums\EstadoPagoOrden;
+use App\Enums\MetodoPago;
 use App\Enums\OrigenOrden;
 use App\Enums\TipoItem;
 use App\Models\Cobro;
+use App\Models\CobroMetodo;
 use App\Models\GastoOperativo;
 use App\Models\LiquidacionSalario;
 use App\Models\Orden;
@@ -565,6 +568,453 @@ class ProfitReportService
             'clientes_frecuentes' => $clientesFrecuentes,
             'ranking_servicios' => $rankingServicios,
             'rotacion_cubiertas' => $rotacionCubiertas,
+        ];
+    }
+
+    /**
+     * Construye el resumen ejecutivo visual para la Vista Resumida de /reportes:
+     * Top productos y servicios, formas de pago, evolución gráfica, ticket promedio y comparativa.
+     *
+     * @param array{
+     *     fecha_desde?: ?string,
+     *     fecha_hasta?: ?string,
+     *     con_iva?: bool|string|int
+     * } $filters
+     * @param  array<string, mixed>  $reporteActual
+     * @param  array<string, mixed>  $tallerActual
+     * @return array<string, mixed>
+     */
+    public function getExecutiveSummary(
+        int $tenantId,
+        array $filters,
+        array $reporteActual,
+        array $tallerActual
+    ): array {
+        $fechaDesde = (string) ($reporteActual['filtros']['fecha_desde'] ?? now()->startOfMonth()->toDateString());
+        $fechaHasta = (string) ($reporteActual['filtros']['fecha_hasta'] ?? now()->toDateString());
+        $conIva = (bool) ($reporteActual['filtros']['con_iva'] ?? true);
+
+        $startDateTime = Carbon::parse($fechaDesde)->startOfDay();
+        $endDateTime = Carbon::parse($fechaHasta)->endOfDay();
+
+        // 1. Top Productos Más Vendidos (hasta Top 10 por unidades y por ingresos)
+        $productosBaseQuery = OrdenItem::withoutGlobalScopes()
+            ->join('ordenes', 'orden_items.orden_id', '=', 'ordenes.id')
+            ->join('productos', 'orden_items.producto_id', '=', 'productos.id')
+            ->leftJoin('marcas', 'productos.marca_id', '=', 'marcas.id')
+            ->where('orden_items.tenant_id', $tenantId)
+            ->where('ordenes.estado_operativo', EstadoOperativoOrden::Completada->value)
+            ->where('orden_items.tipo_item', TipoItem::Producto->value)
+            ->whereBetween('ordenes.fecha_emision', [$startDateTime, $endDateTime])
+            ->selectRaw("
+                productos.id as producto_id,
+                productos.nombre,
+                COALESCE(marcas.nombre, '') as marca,
+                COALESCE(productos.codigo_sku, '') as codigo_sku,
+                COALESCE(productos.medida_cubierta, '') as medida_cubierta,
+                COALESCE(SUM(orden_items.cantidad), 0) as total_unidades,
+                COALESCE(SUM(orden_items.subtotal_bruto), 0) as total_ingresos_con_iva,
+                COALESCE(SUM(orden_items.subtotal_neto_sin_iva), 0) as total_ingresos_sin_iva,
+                COALESCE(SUM(orden_items.costo_total_historico), 0) as total_costo_historico,
+                COALESCE(SUM(orden_items.utilidad_bruta_sin_iva), 0) as total_utilidad_sin_iva
+            ")
+            ->groupBy('productos.id', 'productos.nombre', 'marcas.nombre', 'productos.codigo_sku', 'productos.medida_cubierta');
+
+        $totalProdUnidades = (float) ($reporteActual['ingresos_desglose']['por_tipo_item']['productos']['unidades'] ?? 0);
+        $totalProdIngresos = (float) ($conIva
+            ? ($reporteActual['ingresos_desglose']['por_tipo_item']['productos']['total_con_iva'] ?? 0)
+            : ($reporteActual['ingresos_desglose']['por_tipo_item']['productos']['total_sin_iva'] ?? 0));
+
+        $mapProductRow = static function (object $row) use ($conIva, $totalProdUnidades, $totalProdIngresos): array {
+            $unidades = round((float) $row->total_unidades, 2);
+            $ingConIva = round((float) $row->total_ingresos_con_iva, 2);
+            $ingSinIva = round((float) $row->total_ingresos_sin_iva, 2);
+            $ingBase = $conIva ? $ingConIva : $ingSinIva;
+
+            return [
+                'producto_id' => (int) $row->producto_id,
+                'nombre' => (string) $row->nombre,
+                'marca' => (string) $row->marca,
+                'codigo_sku' => (string) $row->codigo_sku,
+                'medida_cubierta' => (string) $row->medida_cubierta,
+                'total_unidades' => $unidades,
+                'total_ingresos_con_iva' => $ingConIva,
+                'total_ingresos_sin_iva' => $ingSinIva,
+                'total_ingresos' => $ingBase,
+                'total_costo_historico' => round((float) $row->total_costo_historico, 2),
+                'total_utilidad_sin_iva' => round((float) $row->total_utilidad_sin_iva, 2),
+                'porcentaje_unidades' => $totalProdUnidades > 0 ? round(($unidades / $totalProdUnidades) * 100, 1) : 0.0,
+                'porcentaje_ingresos' => $totalProdIngresos > 0 ? round(($ingBase / $totalProdIngresos) * 100, 1) : 0.0,
+            ];
+        };
+
+        $topProductosUnidades = (clone $productosBaseQuery)
+            ->orderByDesc('total_unidades')
+            ->orderByDesc('total_ingresos_con_iva')
+            ->limit(10)
+            ->get()
+            ->map($mapProductRow)
+            ->values()
+            ->all();
+
+        $orderColIngresos = $conIva ? 'total_ingresos_con_iva' : 'total_ingresos_sin_iva';
+        $topProductosIngresos = (clone $productosBaseQuery)
+            ->orderByDesc($orderColIngresos)
+            ->orderByDesc('total_unidades')
+            ->limit(10)
+            ->get()
+            ->map($mapProductRow)
+            ->values()
+            ->all();
+
+        // 2. Top Servicios Más Realizados (enriquecido con porcentajes)
+        $serviciosRaw = collect($tallerActual['ranking_servicios'] ?? []);
+        $totalServCantidad = (float) ($reporteActual['ingresos_desglose']['por_tipo_item']['servicios']['unidades'] ?? 0);
+        $totalServIngresos = (float) ($conIva
+            ? ($reporteActual['ingresos_desglose']['por_tipo_item']['servicios']['total_con_iva'] ?? 0)
+            : ($reporteActual['ingresos_desglose']['por_tipo_item']['servicios']['total_sin_iva'] ?? 0));
+
+        $serviciosMapped = $serviciosRaw->map(function (array $row) use ($conIva, $totalServCantidad, $totalServIngresos): array {
+            $cantidad = round((float) ($row['total_cantidad'] ?? 0), 2);
+            $ingConIva = round((float) ($row['total_ingresos_con_iva'] ?? 0), 2);
+            $ingSinIva = round((float) ($row['total_ingresos_sin_iva'] ?? 0), 2);
+            $ingBase = $conIva ? $ingConIva : $ingSinIva;
+
+            return [
+                ...$row,
+                'total_ingresos' => $ingBase,
+                'porcentaje_cantidad' => $totalServCantidad > 0 ? round(($cantidad / $totalServCantidad) * 100, 1) : 0.0,
+                'porcentaje_ingresos' => $totalServIngresos > 0 ? round(($ingBase / $totalServIngresos) * 100, 1) : 0.0,
+            ];
+        });
+
+        $topServiciosCantidad = $serviciosMapped
+            ->sortByDesc('total_cantidad')
+            ->take(10)
+            ->values()
+            ->all();
+
+        $topServiciosIngresos = $serviciosMapped
+            ->sortByDesc('total_ingresos')
+            ->take(10)
+            ->values()
+            ->all();
+
+        // 3. Formas de Pago (Cobros confirmados en caja del período)
+        $pagosPorMetodoRaw = CobroMetodo::query()
+            ->join('cobros', 'cobro_metodos.cobro_id', '=', 'cobros.id')
+            ->where('cobros.tenant_id', $tenantId)
+            ->where('cobros.estado', 'confirmado')
+            ->whereBetween('cobros.fecha_cobro', [$startDateTime, $endDateTime])
+            ->selectRaw('
+                cobro_metodos.metodo_pago,
+                COUNT(DISTINCT cobros.id) as cantidad_cobros,
+                COALESCE(SUM(cobro_metodos.monto), 0) as total_monto
+            ')
+            ->groupBy('cobro_metodos.metodo_pago')
+            ->orderByDesc('total_monto')
+            ->get();
+
+        $totalCobradoMetodos = round((float) $pagosPorMetodoRaw->sum('total_monto'), 2);
+        $totalCobrosConfirmados = Cobro::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('estado', 'confirmado')
+            ->whereBetween('fecha_cobro', [$startDateTime, $endDateTime])
+            ->count();
+
+        $formasPagoItems = $pagosPorMetodoRaw->map(function (object $row) use ($totalCobradoMetodos): array {
+            $metodoVal = $row->metodo_pago instanceof MetodoPago
+                ? $row->metodo_pago->value
+                : (string) $row->metodo_pago;
+            $label = MetodoPago::tryFrom($metodoVal)?->label() ?? ucfirst(str_replace('_', ' ', $metodoVal));
+            $monto = round((float) $row->total_monto, 2);
+
+            return [
+                'metodo' => $metodoVal,
+                'label' => $label,
+                'cantidad_cobros' => (int) $row->cantidad_cobros,
+                'monto' => $monto,
+                'porcentaje' => $totalCobradoMetodos > 0 ? round(($monto / $totalCobradoMetodos) * 100, 1) : 0.0,
+            ];
+        })->values()->all();
+
+        $ctaCtePeriodo = Orden::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('estado_operativo', '!=', EstadoOperativoOrden::Anulada->value)
+            ->whereIn('estado_pago', [
+                EstadoPagoOrden::Pendiente->value,
+                EstadoPagoOrden::AcumuladoCuenta->value,
+                EstadoPagoOrden::Parcial->value,
+            ])
+            ->whereBetween('fecha_emision', [$startDateTime, $endDateTime])
+            ->selectRaw('COUNT(id) as cantidad, COALESCE(SUM(saldo_pendiente), 0) as total_saldo')
+            ->first();
+
+        // 4. Comparativa contra el período anterior equivalente
+        $comparativa = $this->buildPreviousPeriodComparison(
+            tenantId: $tenantId,
+            startDateTime: $startDateTime,
+            endDateTime: $endDateTime,
+            conIva: $conIva,
+            ingresosActual: (float) ($reporteActual['resumen']['ingresos_totales'] ?? 0),
+            utilidadNetaActual: (float) ($reporteActual['resumen']['utilidad_neta'] ?? 0),
+            ordenesActual: (int) ($reporteActual['ingresos_desglose']['cantidad_ordenes'] ?? 0)
+        );
+
+        // 5. Serie temporal para el gráfico de barras (diaria o mensual en rangos largos)
+        $evolucionGrafica = $this->buildChartEvolution(
+            tenantId: $tenantId,
+            startDateTime: $startDateTime,
+            endDateTime: $endDateTime,
+            conIva: $conIva,
+            tendenciaDiaria: $reporteActual['tendencia_diaria'] ?? []
+        );
+
+        // 6. KPIs Rápidos
+        $cantOrdenes = (int) ($reporteActual['ingresos_desglose']['cantidad_ordenes'] ?? 0);
+        $ingresosTotales = (float) ($reporteActual['resumen']['ingresos_totales'] ?? 0);
+        $ticketPromedio = $cantOrdenes > 0 ? round($ingresosTotales / $cantOrdenes, 2) : 0.0;
+
+        return [
+            'top_productos' => [
+                'por_unidades' => $topProductosUnidades,
+                'por_ingresos' => $topProductosIngresos,
+            ],
+            'top_servicios' => [
+                'por_cantidad' => $topServiciosCantidad,
+                'por_ingresos' => $topServiciosIngresos,
+            ],
+            'formas_pago' => [
+                'total_cobrado' => $totalCobradoMetodos,
+                'cantidad_cobros' => $totalCobrosConfirmados,
+                'items' => $formasPagoItems,
+                'cuenta_corriente_pendiente' => round((float) ($ctaCtePeriodo->total_saldo ?? 0), 2),
+                'cuenta_corriente_ordenes' => (int) ($ctaCtePeriodo->cantidad ?? 0),
+            ],
+            'comparativa' => $comparativa,
+            'evolucion_grafica' => $evolucionGrafica,
+            'kpis_rapidos' => [
+                'ticket_promedio' => $ticketPromedio,
+                'productos_monto' => round($totalProdIngresos, 2),
+                'productos_unidades' => round($totalProdUnidades, 2),
+                'servicios_monto' => round($totalServIngresos, 2),
+                'servicios_unidades' => round($totalServCantidad, 2),
+            ],
+            'top_clientes' => array_slice($tallerActual['clientes_frecuentes'] ?? [], 0, 3),
+        ];
+    }
+
+    /**
+     * Calcula métricas agregadas del período anterior equivalente y las variaciones porcentuales.
+     *
+     * @return array{
+     *     periodo_anterior: array{desde: string, hasta: string},
+     *     ingresos_anterior: float,
+     *     utilidad_neta_anterior: float,
+     *     ordenes_anterior: int,
+     *     variacion_ingresos_pct: ?float,
+     *     variacion_utilidad_pct: ?float,
+     *     variacion_ordenes_pct: ?float
+     * }
+     */
+    protected function buildPreviousPeriodComparison(
+        int $tenantId,
+        Carbon $startDateTime,
+        Carbon $endDateTime,
+        bool $conIva,
+        float $ingresosActual,
+        float $utilidadNetaActual,
+        int $ordenesActual
+    ): array {
+        $startDay = $startDateTime->copy()->startOfDay();
+        $endDay = $endDateTime->copy()->startOfDay();
+
+        if ($startDay->day === 1 && $endDay->isSameDay($startDay->copy()->endOfMonth()->startOfDay())) {
+            $prevStart = $startDay->copy()->subMonthNoOverflow()->startOfMonth();
+            $prevEnd = $prevStart->copy()->endOfMonth();
+        } elseif ($startDay->day === 1 && $startDay->year === $endDay->year && $startDay->month === $endDay->month) {
+            $prevStart = $startDay->copy()->subMonthNoOverflow()->startOfMonth();
+            $daysDiff = $startDay->diffInDays($endDay);
+            $prevEnd = $prevStart->copy()->addDays($daysDiff);
+            $prevMonthEnd = $prevStart->copy()->endOfMonth()->startOfDay();
+            if ($prevEnd->gt($prevMonthEnd)) {
+                $prevEnd = $prevMonthEnd;
+            }
+        } else {
+            $daysCount = $startDay->diffInDays($endDay) + 1;
+            $prevEnd = $startDay->copy()->subDay();
+            $prevStart = $prevEnd->copy()->subDays($daysCount - 1);
+        }
+
+        $prevStartDt = $prevStart->copy()->startOfDay();
+        $prevEndDt = $prevEnd->copy()->endOfDay();
+        $prevDesdeStr = $prevStart->toDateString();
+        $prevHastaStr = $prevEnd->toDateString();
+
+        $ordenesPrev = Orden::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('estado_operativo', EstadoOperativoOrden::Completada->value)
+            ->whereBetween('fecha_emision', [$prevStartDt, $prevEndDt])
+            ->selectRaw('
+                COUNT(id) as cantidad,
+                COALESCE(SUM(total_general), 0) as total_con_iva,
+                COALESCE(SUM(total_neto_sin_iva), 0) as total_sin_iva,
+                COALESCE(SUM(costo_total_historico), 0) as cmv
+            ')
+            ->first();
+
+        $gastosPrev = GastoOperativo::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('estado', EstadoGastoOperativo::Registrado->value)
+            ->whereBetween('fecha_gasto', [$prevDesdeStr, $prevHastaStr])
+            ->selectRaw('
+                COALESCE(SUM(monto_total), 0) as total_con_iva,
+                COALESCE(SUM(monto_neto_sin_iva), 0) as total_sin_iva
+            ')
+            ->first();
+
+        $sueldosPrev = (float) LiquidacionSalario::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->whereBetween('fecha_pago', [$prevDesdeStr, $prevHastaStr])
+            ->sum('monto');
+
+        $ingresosPrev = round((float) ($conIva ? ($ordenesPrev->total_con_iva ?? 0) : ($ordenesPrev->total_sin_iva ?? 0)), 2);
+        $cmvPrev = round((float) ($ordenesPrev->cmv ?? 0), 2);
+        $gastosPrevVal = round((float) ($conIva ? ($gastosPrev->total_con_iva ?? 0) : ($gastosPrev->total_sin_iva ?? 0)), 2);
+        $utilidadPrev = round($ingresosPrev - $cmvPrev - $gastosPrevVal - $sueldosPrev, 2);
+        $ordenesPrevCount = (int) ($ordenesPrev->cantidad ?? 0);
+
+        $calcVariation = static function (float $actual, float $anterior): ?float {
+            if (abs($anterior) < 0.01) {
+                return null;
+            }
+
+            return round((($actual - $anterior) / abs($anterior)) * 100, 1);
+        };
+
+        return [
+            'periodo_anterior' => [
+                'desde' => $prevDesdeStr,
+                'hasta' => $prevHastaStr,
+            ],
+            'ingresos_anterior' => $ingresosPrev,
+            'utilidad_neta_anterior' => $utilidadPrev,
+            'ordenes_anterior' => $ordenesPrevCount,
+            'variacion_ingresos_pct' => $calcVariation($ingresosActual, $ingresosPrev),
+            'variacion_utilidad_pct' => $calcVariation($utilidadNetaActual, $utilidadPrev),
+            'variacion_ordenes_pct' => $calcVariation((float) $ordenesActual, (float) $ordenesPrevCount),
+        ];
+    }
+
+    /**
+     * Genera la serie de barras diaria (rangos cortos) o mensual (rangos largos como año completo).
+     *
+     * @param  list<array{fecha: string, ingresos: float, cmv: float, gastos: float, sueldos: float, utilidad_neta: float}>  $tendenciaDiaria
+     * @return array{
+     *     granularidad: 'dia'|'mes',
+     *     items: list<array{fecha: string, label: string, ingresos: float, utilidad_neta: float}>
+     * }
+     */
+    protected function buildChartEvolution(
+        int $tenantId,
+        Carbon $startDateTime,
+        Carbon $endDateTime,
+        bool $conIva,
+        array $tendenciaDiaria
+    ): array {
+        $daysDiff = $startDateTime->copy()->startOfDay()->diffInDays($endDateTime->copy()->startOfDay());
+
+        if ($daysDiff <= 45 && ! empty($tendenciaDiaria)) {
+            $items = array_map(static function (array $dia): array {
+                $dt = Carbon::parse($dia['fecha']);
+
+                return [
+                    'fecha' => $dia['fecha'],
+                    'label' => $dt->format('d/m'),
+                    'ingresos' => round((float) $dia['ingresos'], 2),
+                    'utilidad_neta' => round((float) $dia['utilidad_neta'], 2),
+                ];
+            }, $tendenciaDiaria);
+
+            return [
+                'granularidad' => 'dia',
+                'items' => $items,
+            ];
+        }
+
+        // Agrupar por mes para rangos largos (ej. Año Completo)
+        $colIngresos = $conIva ? 'total_general' : 'total_neto_sin_iva';
+        $ordenes = Orden::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('estado_operativo', EstadoOperativoOrden::Completada->value)
+            ->whereBetween('fecha_emision', [$startDateTime, $endDateTime])
+            ->get(['fecha_emision', $colIngresos.' as ing_val', 'costo_total_historico']);
+
+        $gastos = GastoOperativo::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('estado', EstadoGastoOperativo::Registrado->value)
+            ->whereBetween('fecha_gasto', [$startDateTime->toDateString(), $endDateTime->toDateString()])
+            ->get(['fecha_gasto', ($conIva ? 'monto_total' : 'monto_neto_sin_iva').' as gasto_val']);
+
+        $sueldos = LiquidacionSalario::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->whereBetween('fecha_pago', [$startDateTime->toDateString(), $endDateTime->toDateString()])
+            ->get(['fecha_pago', 'monto']);
+
+        $buckets = [];
+        $cursor = $startDateTime->copy()->startOfMonth();
+        $endMonth = $endDateTime->copy()->startOfMonth();
+
+        while ($cursor->lte($endMonth)) {
+            $key = $cursor->format('Y-m');
+            $buckets[$key] = [
+                'fecha' => $key,
+                'label' => ucfirst($cursor->locale('es')->shortMonthName).' '.$cursor->format('y'),
+                'ingresos' => 0.0,
+                'cmv' => 0.0,
+                'gastos' => 0.0,
+                'sueldos' => 0.0,
+            ];
+            $cursor->addMonthNoOverflow();
+        }
+
+        foreach ($ordenes as $ord) {
+            $key = Carbon::parse($ord->fecha_emision)->format('Y-m');
+            if (isset($buckets[$key])) {
+                $buckets[$key]['ingresos'] += (float) $ord->ing_val;
+                $buckets[$key]['cmv'] += (float) $ord->costo_total_historico;
+            }
+        }
+
+        foreach ($gastos as $g) {
+            $key = Carbon::parse($g->fecha_gasto)->format('Y-m');
+            if (isset($buckets[$key])) {
+                $buckets[$key]['gastos'] += (float) $g->gasto_val;
+            }
+        }
+
+        foreach ($sueldos as $s) {
+            $key = Carbon::parse($s->fecha_pago)->format('Y-m');
+            if (isset($buckets[$key])) {
+                $buckets[$key]['sueldos'] += (float) $s->monto;
+            }
+        }
+
+        $items = array_map(static function (array $b): array {
+            $ing = round($b['ingresos'], 2);
+            $util = round($b['ingresos'] - $b['cmv'] - $b['gastos'] - $b['sueldos'], 2);
+
+            return [
+                'fecha' => $b['fecha'],
+                'label' => $b['label'],
+                'ingresos' => $ing,
+                'utilidad_neta' => $util,
+            ];
+        }, array_values($buckets));
+
+        return [
+            'granularidad' => 'mes',
+            'items' => $items,
         ];
     }
 

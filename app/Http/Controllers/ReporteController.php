@@ -33,18 +33,33 @@ class ReporteController extends Controller
         $activeTab = $tab ?? $request->query('tab') ?? $filters['tab'] ?? 'utilidad';
         $filters['tab'] = $activeTab;
 
+        $vistaDefault = $tab !== null ? 'completa' : 'resumida';
+        $vista = (string) ($filters['vista'] ?? $request->query('vista') ?? $vistaDefault);
+        if (! in_array($vista, ['resumida', 'completa'], true)) {
+            $vista = $vistaDefault;
+        }
+
         $reporteUtilidad = $this->profitReportService->generateProfitReport($tenantId, $filters);
         $metricasTaller = $this->profitReportService->getWorkshopAnalytics($tenantId, $filters);
+        $resumenEjecutivo = $this->profitReportService->getExecutiveSummary(
+            $tenantId,
+            $filters,
+            $reporteUtilidad,
+            $metricasTaller
+        );
 
         return Inertia::render('Reportes/Index', [
             'reporte' => $reporteUtilidad,
             'taller' => $metricasTaller,
+            'resumenEjecutivo' => $resumenEjecutivo,
             'activeTab' => $activeTab,
+            'vista' => $vista,
             'filtros' => [
                 'fecha_desde' => $reporteUtilidad['filtros']['fecha_desde'],
                 'fecha_hasta' => $reporteUtilidad['filtros']['fecha_hasta'],
                 'con_iva' => (bool) $reporteUtilidad['filtros']['con_iva'],
                 'tab' => $activeTab,
+                'vista' => $vista,
             ],
         ]);
     }

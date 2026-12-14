@@ -26,6 +26,7 @@ class ReporteFilterRequest extends FormRequest
             'fecha_hasta' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:fecha_desde'],
             'con_iva' => ['nullable', 'boolean'],
             'tab' => ['nullable', 'string', 'in:utilidad,taller,iva'],
+            'vista' => ['nullable', 'string', 'in:resumida,completa'],
         ];
     }
 }

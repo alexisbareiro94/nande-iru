@@ -194,6 +194,9 @@ Route::middleware(['auth', 'tenant'])->group(function (): void {
         Route::get('facturas', [FacturacionController::class, 'index'])->name('facturas.index');
         Route::get('facturas/proximo-numero', [FacturacionController::class, 'nextNumber'])->name('facturas.next-number');
         Route::post('facturas/consolidar', [FacturacionController::class, 'consolidate'])->name('facturas.consolidar');
+        Route::post('facturas/acumular-cliente', [FacturacionController::class, 'accumulateToClient'])->name('facturas.acumular-cliente');
+        Route::post('facturas/quitar-acumulacion', [FacturacionController::class, 'removeAccumulation'])->name('facturas.quitar-acumulacion');
+        Route::post('facturas/clientes-rapido', [FacturacionController::class, 'quickStoreClient'])->name('facturas.clientes-rapido');
         Route::get('facturas/{factura}', [FacturacionController::class, 'show'])->name('facturas.show');
         Route::get('facturas/{factura}/imprimir', [FacturacionController::class, 'print'])->name('facturas.print');
         Route::post('facturas/{factura}/anular', [FacturacionController::class, 'anular'])->name('facturas.anular');

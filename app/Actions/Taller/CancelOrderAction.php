@@ -50,6 +50,8 @@ class CancelOrderAction
             }
 
             $orden->estado_operativo = EstadoOperativoOrden::Anulada;
+            $orden->cliente_facturacion_id = null;
+            $orden->acumulado_facturacion_at = null;
             $orden->anulacion_motivo = trim($motivo);
             $orden->anulado_by = $userId;
             $orden->anulado_at = now();

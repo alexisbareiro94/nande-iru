@@ -1,11 +1,25 @@
 <script setup lang="ts">
 import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
+import {
+    accumulateToClient,
+    consolidate as consolidateInvoiceRoute,
+    removeAccumulation,
+} from '@/actions/App/Http/Controllers/FacturacionController';
+import ClientBillingSelector, { type BillingClientOption } from '../../components/Facturacion/ClientBillingSelector.vue';
 import AppIcon from '../../components/ui/AppIcon.vue';
 import Modal from '../../components/ui/Modal.vue';
 import Pagination from '../../components/ui/Pagination.vue';
 import AppLayout from '../../layouts/AppLayout.vue';
-import type { Cliente, Factura, Orden, PaginatedData, ProximaFactura, SesionCaja } from '../../types';
+import type {
+    Cliente,
+    Factura,
+    GrupoAcumuladoFacturacion,
+    Orden,
+    PaginatedData,
+    ProximaFactura,
+    SesionCaja,
+} from '../../types';
 
 const page = usePage();
 const alertaFinDeMes = computed(() => page.props.alertaFinDeMes as any);
@@ -26,7 +40,10 @@ const sendTestAlertEmail = () => {
 const props = defineProps<{
     facturas: PaginatedData<Factura>;
     ordenesPendientes: Orden[];
+    gruposAcumulados: GrupoAcumuladoFacturacion[];
+    ordenesSinAcumular: Orden[];
     clientes: Cliente[];
+    clientesTodos: BillingClientOption[];
     sesionActiva: SesionCaja | null;
     proximaFactura?: ProximaFactura;
     filters: {
@@ -42,6 +59,10 @@ const props = defineProps<{
         facturas_emitidas_mes: number;
         facturas_anuladas_mes: number;
         ordenes_pendientes_facturacion: number;
+        clientes_acumulados_count?: number;
+        ordenes_acumuladas_count?: number;
+        monto_acumulado_total?: number;
+        ordenes_sin_acumular_count?: number;
     };
 }>();
 
@@ -62,7 +83,159 @@ const formatDate = (isoStr: string | null | undefined) => {
     });
 };
 
-const activeTab = ref<'facturas' | 'pendientes'>('facturas');
+const activeTab = ref<'facturas' | 'acumuladas' | 'sin_acumular'>('facturas');
+
+// --- Clientes disponibles para selector (incluye recién creados en sesión) ---
+const localCreatedClients = ref<BillingClientOption[]>([]);
+const allBillingClients = computed<BillingClientOption[]>(() => {
+    const byId = new Map<number, BillingClientOption>();
+    for (const c of props.clientesTodos || []) {
+        byId.set(c.id, c);
+    }
+    for (const c of props.clientes || []) {
+        if (!byId.has(c.id)) {
+            byId.set(c.id, {
+                id: c.id,
+                nombre_razon_social: c.nombre_razon_social,
+                ruc_ci: c.ruc_ci,
+                telefono: c.telefono,
+            });
+        }
+    }
+    for (const c of localCreatedClients.value) {
+        byId.set(c.id, c);
+    }
+    return Array.from(byId.values());
+});
+
+const onClientCreatedInFacturacion = (cliente: BillingClientOption) => {
+    localCreatedClients.value.push(cliente);
+};
+
+// --- Filtros de Acumuladas y Sin Acumular ---
+const searchAcumuladas = ref('');
+const filteredGruposAcumulados = computed(() => {
+    const q = searchAcumuladas.value.trim().toLowerCase();
+    if (!q) return props.gruposAcumulados || [];
+    return (props.gruposAcumulados || []).filter((grupo) => {
+        const nombre = (grupo.cliente?.nombre_razon_social || '').toLowerCase();
+        const ruc = (grupo.cliente?.ruc_ci || '').toLowerCase();
+        const matchesOrder = grupo.ordenes.some(
+            (o) =>
+                o.numero_orden.toLowerCase().includes(q) ||
+                (o.cliente?.nombre_razon_social || '').toLowerCase().includes(q) ||
+                (o.vehiculo?.patente || '').toLowerCase().includes(q),
+        );
+        return nombre.includes(q) || ruc.includes(q) || matchesOrder;
+    });
+});
+
+const searchSinAcumular = ref('');
+const filteredOrdenesSinAcumular = computed(() => {
+    const q = searchSinAcumular.value.trim().toLowerCase();
+    if (!q) return props.ordenesSinAcumular || [];
+    return (props.ordenesSinAcumular || []).filter((ord) => {
+        const num = ord.numero_orden.toLowerCase();
+        const cli = (ord.cliente?.nombre_razon_social || '').toLowerCase();
+        const ruc = (ord.cliente?.ruc_ci || '').toLowerCase();
+        const pat = (ord.vehiculo?.patente || '').toLowerCase();
+        const rec = (ord.imputaciones?.[0]?.cobro?.numero_recibo || '').toLowerCase();
+        return num.includes(q) || cli.includes(q) || ruc.includes(q) || pat.includes(q) || rec.includes(q);
+    });
+});
+
+// --- Selección múltiple en Ventas/Órdenes sin acumular ---
+const selectedSinAcumularIds = ref<number[]>([]);
+const allFilteredSelected = computed(() => {
+    if (filteredOrdenesSinAcumular.value.length === 0) return false;
+    return filteredOrdenesSinAcumular.value.every((o) => selectedSinAcumularIds.value.includes(o.id));
+});
+
+const toggleSelectAllSinAcumular = () => {
+    if (allFilteredSelected.value) {
+        const visibleIds = new Set(filteredOrdenesSinAcumular.value.map((o) => o.id));
+        selectedSinAcumularIds.value = selectedSinAcumularIds.value.filter((id) => !visibleIds.has(id));
+    } else {
+        const merged = new Set([
+            ...selectedSinAcumularIds.value,
+            ...filteredOrdenesSinAcumular.value.map((o) => o.id),
+        ]);
+        selectedSinAcumularIds.value = Array.from(merged);
+    }
+};
+
+const toggleSinAcumularOrder = (id: number) => {
+    const idx = selectedSinAcumularIds.value.indexOf(id);
+    if (idx >= 0) {
+        selectedSinAcumularIds.value.splice(idx, 1);
+    } else {
+        selectedSinAcumularIds.value.push(id);
+    }
+};
+
+const selectedSinAcumularTotal = computed(() => {
+    return (props.ordenesSinAcumular || [])
+        .filter((o) => selectedSinAcumularIds.value.includes(o.id))
+        .reduce((acc, o) => acc + Number(o.total_general || 0), 0);
+});
+
+// --- Modal: Acumular a Cliente (sin emitir factura aún) ---
+const isAccumulateModalOpen = ref(false);
+const accumulateForm = useForm({
+    cliente_id: null as number | null,
+    orden_ids: [] as number[],
+});
+
+const ordersInAccumulateModal = computed(() => {
+    return (props.ordenesPendientes || []).filter((o) => accumulateForm.orden_ids.includes(o.id));
+});
+
+const accumulateModalTotal = computed(() => {
+    return ordersInAccumulateModal.value.reduce((acc, o) => acc + Number(o.total_general || 0), 0);
+});
+
+const openAccumulateModal = (ordenIds: number[], preselectedClienteId?: number | null) => {
+    accumulateForm.clearErrors();
+    accumulateForm.orden_ids = [...ordenIds];
+
+    if (preselectedClienteId) {
+        const cli = allBillingClients.value.find((c) => c.id === preselectedClienteId);
+        accumulateForm.cliente_id = cli && cli.ruc_ci !== '44444401-7' ? cli.id : null;
+    } else {
+        accumulateForm.cliente_id = null;
+    }
+
+    isAccumulateModalOpen.value = true;
+};
+
+const submitAccumulateToClient = () => {
+    if (!accumulateForm.cliente_id) {
+        accumulateForm.setError('cliente_id', 'Debe seleccionar o crear un cliente.');
+        return;
+    }
+
+    accumulateForm.post(accumulateToClient.url(), {
+        preserveScroll: true,
+        onSuccess: () => {
+            isAccumulateModalOpen.value = false;
+            selectedSinAcumularIds.value = [];
+            activeTab.value = 'acumuladas';
+        },
+    });
+};
+
+const quitarDeAcumulacion = (ordenIds: number[], mensajeConfirm: string) => {
+    if (!confirm(mensajeConfirm)) {
+        return;
+    }
+    router.post(
+        removeAccumulation.url(),
+        { orden_ids: ordenIds },
+        {
+            preserveScroll: true,
+        },
+    );
+};
 
 // --- Filtros de Facturas ---
 const filterSearch = ref(props.filters.search || '');
@@ -115,10 +288,12 @@ const selectedModalClient = computed(() => {
     return props.clientes.find(c => String(c.id) === String(consolidateForm.cliente_id)) || null;
 });
 
-// Órdenes disponibles para el cliente seleccionado
+// Órdenes disponibles para el cliente seleccionado (por cliente_facturacion_id o cliente_id original)
 const availableOrdersForClient = computed(() => {
     if (!consolidateForm.cliente_id) return [];
-    return props.ordenesPendientes.filter(o => String(o.cliente_id) === String(consolidateForm.cliente_id));
+    return props.ordenesPendientes.filter(
+        o => String(o.cliente_facturacion_id ?? o.cliente_id) === String(consolidateForm.cliente_id)
+    );
 });
 
 const selectAllClientOrders = () => {
@@ -147,7 +322,9 @@ const calculatedTotals = computed(() => {
 
     for (const ord of selectedOrders) {
         for (const it of ord.items || []) {
-            const subtotal = Number(it.precio_final_unitario || 0) * Number(it.cantidad || 1);
+            const subtotal = Number(
+                it.subtotal_bruto ?? Number(it.precio_final_unitario || 0) * Number(it.cantidad || 1)
+            );
             const tasa = Number(it.tasa_iva || 10);
             if (tasa === 10) gravado10 += subtotal;
             else if (tasa === 5) gravado5 += subtotal;
@@ -170,7 +347,11 @@ const proximoNumeroFacturaVisual = computed(() => {
     return `${est}-${pto}-${num}`;
 });
 
-const openConsolidateModal = (preselectedClienteId?: number, singleOrdenId?: number) => {
+const openConsolidateModal = (
+    preselectedClienteId?: number,
+    singleOrdenId?: number,
+    condicionDefault?: 'contado' | 'credito',
+) => {
     consolidateForm.reset();
     const pf = props.proximaFactura;
     consolidateForm.timbrado = pf?.timbrado || '12548900';
@@ -178,7 +359,7 @@ const openConsolidateModal = (preselectedClienteId?: number, singleOrdenId?: num
     consolidateForm.punto_expedicion = pf?.punto_expedicion || '001';
     consolidateForm.numero_factura = pf?.numero_factura || '0000001';
     consolidateForm.fecha_emision = new Date().toISOString().slice(0, 10);
-    consolidateForm.condicion_venta = 'contado';
+    consolidateForm.condicion_venta = condicionDefault || 'contado';
     modalClientSearch.value = '';
 
     if (preselectedClienteId) {
@@ -191,7 +372,7 @@ const openConsolidateModal = (preselectedClienteId?: number, singleOrdenId?: num
                 consolidateForm.orden_ids = [singleOrdenId];
             } else {
                 consolidateForm.orden_ids = props.ordenesPendientes
-                    .filter(o => o.cliente_id === preselectedClienteId)
+                    .filter(o => (o.cliente_facturacion_id ?? o.cliente_id) === preselectedClienteId)
                     .map(o => o.id);
             }
         }
@@ -201,11 +382,15 @@ const openConsolidateModal = (preselectedClienteId?: number, singleOrdenId?: num
         consolidateForm.razon_social_impresa = first.nombre_razon_social;
         consolidateForm.ruc_ci_impreso = first.ruc_ci || '44444401-7';
         consolidateForm.orden_ids = props.ordenesPendientes
-            .filter(o => o.cliente_id === first.id)
+            .filter(o => (o.cliente_facturacion_id ?? o.cliente_id) === first.id)
             .map(o => o.id);
     }
 
     isConsolidateModalOpen.value = true;
+};
+
+const openConsolidateForGroup = (grupo: GrupoAcumuladoFacturacion) => {
+    openConsolidateModal(grupo.cliente_id, undefined, grupo.condicion_sugerida);
 };
 
 const onClientChanged = (clienteId: number | string) => {
@@ -215,7 +400,7 @@ const onClientChanged = (clienteId: number | string) => {
         consolidateForm.razon_social_impresa = cli.nombre_razon_social;
         consolidateForm.ruc_ci_impreso = cli.ruc_ci || '44444401-7';
         consolidateForm.orden_ids = props.ordenesPendientes
-            .filter(o => String(o.cliente_id) === String(clienteId))
+            .filter(o => String(o.cliente_facturacion_id ?? o.cliente_id) === String(clienteId))
             .map(o => o.id);
     }
 };
@@ -229,7 +414,7 @@ const submitConsolidate = () => {
         alert('Debe ingresar el número de factura preimpresa.');
         return;
     }
-    consolidateForm.post('/facturas/consolidar', {
+    consolidateForm.post(consolidateInvoiceRoute.url(), {
         onSuccess: () => {
             isConsolidateModalOpen.value = false;
         },
@@ -270,7 +455,7 @@ const anularFactura = (factura: Factura) => {
                         </h4>
                         <p class="text-xs mt-0.5">
                             Timbrado N° {{ proximaFactura.timbrado }} ({{ proximaFactura.establecimiento }}-{{ proximaFactura.punto_expedicion }}).
-                            <template v-if="proximaFactura.dias_para_vencer !== null && proximaFactura.dias_para_vencer <= 30">
+                            <template v-if="proximaFactura.dias_para_vencer !== null && proximaFactura.dias_para_vencer !== undefined && proximaFactura.dias_para_vencer <= 30">
                                 Vence en {{ proximaFactura.dias_para_vencer }} días ({{ proximaFactura.vigencia_hasta }}).
                             </template>
                             <template v-if="proximaFactura.porcentaje_utilizado !== undefined">
@@ -355,20 +540,22 @@ const anularFactura = (factura: Factura) => {
                     </div>
 
                     <div
-                        class="rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] p-4 cursor-pointer hover:border-amber-400 hover:bg-amber-50/30 transition"
-                        @click="activeTab = 'pendientes'"
+                        class="rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] p-4 cursor-pointer hover:border-blue-400 hover:bg-blue-50/30 transition"
+                        @click="activeTab = (gruposAcumulados.length > 0 ? 'acumuladas' : 'sin_acumular')"
                     >
-                        <p class="text-[11px] font-bold uppercase tracking-wider text-[#757575]">Estos Cobros Hay Que Facturar</p>
-                        <p class="mt-1 text-lg font-extrabold text-amber-600">
-                            {{ stats.ordenes_pendientes_facturacion }} órdenes
+                        <p class="text-[11px] font-bold uppercase tracking-wider text-[#757575]">Por Facturar / Acumuladas</p>
+                        <p class="mt-1 text-lg font-extrabold text-blue-700">
+                            {{ stats.clientes_acumulados_count ?? gruposAcumulados.length }} cli. &bull; {{ stats.ordenes_pendientes_facturacion }} órd.
                         </p>
-                        <p class="mt-1 text-[10px] text-[#757575]">Sin factura legal asignada (clic para ver)</p>
+                        <p class="mt-1 text-[10px] text-[#757575]">
+                            Acumulado: {{ formatGs(stats.monto_acumulado_total ?? 0) }} (clic para ver)
+                        </p>
                     </div>
                 </div>
             </div>
 
             <!-- Tabs Navigation -->
-            <div class="flex items-center gap-2 border-b border-[#E5E5E5] pb-2">
+            <div class="flex flex-wrap items-center gap-2 border-b border-[#E5E5E5] pb-2">
                 <button
                     type="button"
                     class="rounded-xl px-4 py-2 text-xs font-bold transition"
@@ -380,15 +567,29 @@ const anularFactura = (factura: Factura) => {
                 <button
                     type="button"
                     class="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition"
-                    :class="activeTab === 'pendientes' ? 'bg-[#221BE7] text-white shadow-sm' : 'bg-white border border-[#E5E5E5] text-[#757575] hover:text-[#1A1A1A] hover:bg-[#F5F5F5]'"
-                    @click="activeTab = 'pendientes'"
+                    :class="activeTab === 'acumuladas' ? 'bg-[#221BE7] text-white shadow-sm' : 'bg-white border border-[#E5E5E5] text-[#757575] hover:text-[#1A1A1A] hover:bg-[#F5F5F5]'"
+                    @click="activeTab = 'acumuladas'"
                 >
-                    <span>Cobros y Ventas a Facturar</span>
+                    <span>Facturas Acumuladas por Cliente</span>
                     <span
                         class="rounded-full px-2 py-0.5 text-[10px] font-bold"
-                        :class="activeTab === 'pendientes' ? 'bg-white text-[#221BE7]' : 'bg-amber-100 text-amber-800 border border-amber-300'"
+                        :class="activeTab === 'acumuladas' ? 'bg-white text-[#221BE7]' : 'bg-blue-100 text-blue-800 border border-blue-200'"
                     >
-                        {{ ordenesPendientes.length }} pendientes
+                        {{ gruposAcumulados.length }} clientes
+                    </span>
+                </button>
+                <button
+                    type="button"
+                    class="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition"
+                    :class="activeTab === 'sin_acumular' ? 'bg-[#221BE7] text-white shadow-sm' : 'bg-white border border-[#E5E5E5] text-[#757575] hover:text-[#1A1A1A] hover:bg-[#F5F5F5]'"
+                    @click="activeTab = 'sin_acumular'"
+                >
+                    <span>Ventas y Órdenes sin Acumular</span>
+                    <span
+                        class="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                        :class="activeTab === 'sin_acumular' ? 'bg-white text-[#221BE7]' : 'bg-amber-100 text-amber-800 border border-amber-300'"
+                    >
+                        {{ ordenesSinAcumular.length }} sin asignar
                     </span>
                 </button>
             </div>
@@ -542,16 +743,16 @@ const anularFactura = (factura: Factura) => {
             </div>
 
             <!-- ========================================== -->
-            <!-- TAB 2: BANDEJA DE COBROS Y ÓRDENES SIN FACTURAR -->
+            <!-- TAB 2: FACTURAS ACUMULADAS POR CLIENTE     -->
             <!-- ========================================== -->
-            <div v-else class="space-y-4">
+            <div v-else-if="activeTab === 'acumuladas'" class="space-y-4">
                 <!-- Banner de Alerta de Cierre de Mes -->
                 <div
                     v-if="alertaFinDeMes?.activo"
                     class="rounded-xl border-2 border-amber-400 bg-amber-50 p-4 shadow-xs"
                 >
                     <div class="flex items-start gap-3">
-                        <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white font-extrabold text-xs shadow-xs mt-0.5">
+                        <span class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-xs font-extrabold text-white shadow-xs">
                             !
                         </span>
                         <div class="flex-1">
@@ -563,125 +764,403 @@ const anularFactura = (factura: Factura) => {
                                     {{ alertaFinDeMes.ordenes_count }} órdenes pendientes
                                 </span>
                             </div>
-                            <p class="text-xs text-amber-900 mt-1">
+                            <p class="mt-1 text-xs text-amber-900">
                                 {{ alertaFinDeMes.mensaje }}
-                            </p>
-                            <p class="text-[11px] text-amber-800 font-medium mt-1">
-                                Seleccione a cada cliente de la lista para emitir la factura legal preimpresa consolidada y regularizar las cuentas antes de fin de mes.
                             </p>
                         </div>
                     </div>
                 </div>
 
-                <div class="rounded-xl border border-amber-200 bg-amber-50/60 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <!-- Header / Buscador Tab Acumuladas -->
+                <div class="flex flex-col gap-3 rounded-xl border border-blue-200 bg-blue-50/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <h3 class="text-sm font-extrabold text-blue-950">
+                                📁 Facturas Acumuladas Listas para Emitir
+                            </h3>
+                            <span class="rounded-full bg-blue-200 px-2.5 py-0.5 text-xs font-bold text-blue-900">
+                                {{ gruposAcumulados.length }} clientes &bull; {{ formatGs(stats.monto_acumulado_total ?? 0) }}
+                            </span>
+                        </div>
+                        <p class="mt-1 text-xs text-blue-900/80">
+                            Cada tarjeta agrupa las ventas y servicios de taller acumulados a un cliente. Presioná <strong>Facturar</strong> para revisar todo el detalle y confirmar la factura.
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="relative w-full sm:w-64">
+                            <AppIcon name="search" class-name="absolute left-3 top-2.5 h-3.5 w-3.5 text-[#757575]" />
+                            <input
+                                v-model="searchAcumuladas"
+                                type="text"
+                                placeholder="Filtrar cliente, RUC o N° orden..."
+                                class="w-full rounded-xl border border-[#E5E5E5] bg-white py-2 pr-3 pl-8 text-xs text-[#1A1A1A] focus:border-[#221BE7]"
+                            />
+                        </div>
+                        <button
+                            v-if="ordenesSinAcumular.length > 0"
+                            type="button"
+                            class="inline-flex items-center gap-1.5 rounded-xl border border-[#221BE7]/30 bg-white px-3.5 py-2 text-xs font-bold text-[#221BE7] hover:bg-[#221BE7]/5 transition"
+                            @click="activeTab = 'sin_acumular'"
+                        >
+                            <AppIcon name="plus" class-name="h-3.5 w-3.5" />
+                            <span>Acumular Ventas Existentes ({{ ordenesSinAcumular.length }})</span>
+                        </button>
+                    </div>
+                </div>
 
+                <!-- Tarjetas Agrupadas por Cliente -->
+                <div class="space-y-4">
+                    <div
+                        v-for="grupo in filteredGruposAcumulados"
+                        :key="grupo.cliente_id"
+                        class="overflow-hidden rounded-xl border border-[#E5E5E5] bg-white shadow-sm"
+                    >
+                        <!-- Cabecera del Cliente -->
+                        <div class="flex flex-col gap-3 border-b border-[#E5E5E5] bg-[#FAFAFA] p-4 sm:flex-row sm:items-center sm:justify-between">
+                            <div class="space-y-1">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <h4 class="text-sm font-extrabold text-[#1A1A1A]">
+                                        {{ grupo.cliente?.nombre_razon_social || 'Cliente sin nombre' }}
+                                    </h4>
+                                    <span class="rounded-md border border-[#E5E5E5] bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-[#757575]">
+                                        RUC/CI: {{ grupo.cliente?.ruc_ci || 'S/N' }}
+                                    </span>
+                                    <span class="rounded-full bg-blue-100 px-2.5 py-0.5 text-[10px] font-bold text-blue-800">
+                                        {{ grupo.ordenes_count }} {{ grupo.ordenes_count === 1 ? 'operación acumulada' : 'operaciones acumuladas' }}
+                                    </span>
+                                    <span
+                                        class="rounded-full px-2.5 py-0.5 text-[10px] font-bold"
+                                        :class="grupo.todas_pagadas ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'"
+                                    >
+                                        {{ grupo.todas_pagadas ? '✓ Todo cobrado (Sugerido: Contado)' : '⏳ Incluye Cta. Cte./Pendiente (Sugerido: Crédito)' }}
+                                    </span>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-4 text-[11px] text-[#757575]">
+                                    <span>Grav. 10%: <strong class="text-[#1A1A1A]">{{ formatGs(grupo.total_gravado_10) }}</strong></span>
+                                    <span v-if="grupo.total_gravado_5 > 0">Grav. 5%: <strong class="text-[#1A1A1A]">{{ formatGs(grupo.total_gravado_5) }}</strong></span>
+                                    <span v-if="grupo.total_exento > 0">Exento: <strong class="text-[#1A1A1A]">{{ formatGs(grupo.total_exento) }}</strong></span>
+                                    <span>IVA Total: <strong class="text-[#221BE7]">{{ formatGs(grupo.total_iva) }}</strong></span>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center gap-3 self-end sm:self-center">
+                                <div class="text-right">
+                                    <span class="block text-[10px] font-bold uppercase tracking-wider text-[#757575]">Total a Facturar</span>
+                                    <span class="text-lg font-extrabold text-[#221BE7]">{{ formatGs(grupo.total_monto) }}</span>
+                                </div>
+                                <button
+                                    type="button"
+                                    class="inline-flex items-center gap-2 rounded-xl bg-[#221BE7] px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#1b15be]"
+                                    @click="openConsolidateForGroup(grupo)"
+                                >
+                                    <AppIcon name="file-text" class-name="h-4 w-4" />
+                                    <span>Facturar ({{ grupo.ordenes_count }})</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Detalle de Órdenes Acumuladas para este Cliente -->
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left text-xs">
+                                <thead class="bg-[#F5F5F5]/70 text-[10px] font-bold uppercase text-[#757575]">
+                                    <tr>
+                                        <th class="px-4 py-2.5">Orden / Fecha</th>
+                                        <th class="px-4 py-2.5">Origen en Taller / Caja</th>
+                                        <th class="px-4 py-2.5">Detalle de Productos / Servicios</th>
+                                        <th class="px-4 py-2.5">Cobro / Estado</th>
+                                        <th class="px-4 py-2.5 text-right">Subtotal</th>
+                                        <th class="px-4 py-2.5 text-center">Acciones</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-[#E5E5E5]">
+                                    <tr v-for="ord in grupo.ordenes" :key="ord.id" class="hover:bg-neutral-50/70">
+                                        <td class="px-4 py-3 align-top">
+                                            <p class="font-mono font-bold text-[#221BE7]">#{{ ord.numero_orden }}</p>
+                                            <p class="text-[10px] text-[#757575]">{{ formatDate(ord.fecha_emision) }}</p>
+                                        </td>
+                                        <td class="px-4 py-3 align-top">
+                                            <p class="font-semibold text-[#1A1A1A]">
+                                                {{ ord.vehiculo ? `🚗 ${ord.vehiculo.patente} (${ord.vehiculo.modelo})` : 'Mostrador / Venta Directa' }}
+                                            </p>
+                                            <p
+                                                v-if="ord.cliente && ord.cliente.id !== grupo.cliente_id"
+                                                class="mt-0.5 inline-flex items-center gap-1 rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-medium text-[#757575]"
+                                            >
+                                                Cliente original: {{ ord.cliente.nombre_razon_social }}
+                                            </p>
+                                        </td>
+                                        <td class="px-4 py-3 align-top">
+                                            <div class="flex flex-wrap gap-1">
+                                                <span
+                                                    v-for="it in ord.items"
+                                                    :key="it.id"
+                                                    class="rounded bg-[#F5F5F5] px-2 py-0.5 text-[11px] text-[#1A1A1A]"
+                                                >
+                                                    {{ it.cantidad }}x {{ it.descripcion_historica }} ({{ formatGs(it.subtotal_bruto ?? Number(it.precio_final_unitario) * Number(it.cantidad)) }})
+                                                </span>
+                                            </div>
+                                        </td>
+                                        <td class="px-4 py-3 align-top">
+                                            <span
+                                                v-if="ord.imputaciones && ord.imputaciones.length > 0"
+                                                class="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800"
+                                            >
+                                                ✓ Recibo #{{ ord.imputaciones[0]?.cobro?.numero_recibo }}
+                                            </span>
+                                            <span
+                                                v-else-if="ord.estado_pago === 'acumulado_cuenta'"
+                                                class="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-100 px-2.5 py-0.5 text-[10px] font-bold text-blue-800"
+                                            >
+                                                📁 A Cta. Cte.
+                                            </span>
+                                            <span
+                                                v-else
+                                                class="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2.5 py-0.5 text-[10px] font-bold text-[#757575]"
+                                            >
+                                                ⏳ Pendiente de Pago
+                                            </span>
+                                        </td>
+                                        <td class="px-4 py-3 text-right align-top font-extrabold text-[#1A1A1A]">
+                                            {{ formatGs(ord.total_general) }}
+                                        </td>
+                                        <td class="px-4 py-3 text-center align-top">
+                                            <div class="flex items-center justify-center gap-1.5">
+                                                <button
+                                                    type="button"
+                                                    class="rounded-lg border border-[#E5E5E5] bg-white px-2.5 py-1 text-[11px] font-bold text-[#1A1A1A] transition hover:bg-[#F5F5F5]"
+                                                    title="Reasignar esta orden a otro cliente"
+                                                    @click="openAccumulateModal([ord.id], grupo.cliente_id)"
+                                                >
+                                                    Cambiar cliente
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    class="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-bold text-red-600 transition hover:bg-red-50"
+                                                    title="Quitar de este grupo y volver a Sin Acumular"
+                                                    @click="quitarDeAcumulacion([ord.id], `¿Quitar la orden #${ord.numero_orden} de las acumuladas de ${grupo.cliente?.nombre_razon_social || 'este cliente'}?`)"
+                                                >
+                                                    Quitar
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div
+                        v-if="filteredGruposAcumulados.length === 0"
+                        class="rounded-xl border border-[#E5E5E5] bg-white py-12 text-center text-xs text-[#757575]"
+                    >
+                        <p class="font-semibold text-[#1A1A1A]">No hay facturas acumuladas por cliente en este momento.</p>
+                        <p class="mt-1">
+                            Podés acumular ventas desde <strong>Caja</strong> o asignar órdenes existentes desde la pestaña
+                            <button
+                                type="button"
+                                class="font-bold text-[#221BE7] hover:underline"
+                                @click="activeTab = 'sin_acumular'"
+                            >
+                                Ventas y Órdenes sin Acumular
+                            </button>.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- =================================================== -->
+            <!-- TAB 3: VENTAS Y ÓRDENES EXISTENTES SIN ACUMULAR     -->
+            <!-- =================================================== -->
+            <div v-else class="space-y-4">
+                <div class="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/60 p-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                         <div class="flex items-center gap-2">
                             <h3 class="text-sm font-extrabold text-amber-950">
-                                ⚠️ Estos cobros hay que facturarlos
+                                ⚠️ Ventas y Servicios de Taller sin Cliente de Facturación Acumulado
                             </h3>
                             <span class="rounded-full bg-amber-200 px-2.5 py-0.5 text-xs font-bold text-amber-900">
-                                {{ ordenesPendientes.length }} pendientes
+                                {{ ordenesSinAcumular.length }} disponibles
                             </span>
                         </div>
-                        <p class="text-xs text-amber-800/80 mt-1">
-                            Ventas y cobros registrados en caja sin factura legal, o acumulados a cuenta corriente. Todos deben recibir una factura preimpresa física.
+                        <p class="mt-1 text-xs text-amber-900/80">
+                            Seleccioná una o varias ventas existentes y elegí a qué cliente acumularlas (sin emitir factura todavía), o facturalas directamente.
                         </p>
                     </div>
-                    <div class="flex items-center gap-2">
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="relative w-full sm:w-64">
+                            <AppIcon name="search" class-name="absolute left-3 top-2.5 h-3.5 w-3.5 text-[#757575]" />
+                            <input
+                                v-model="searchSinAcumular"
+                                type="text"
+                                placeholder="Buscar orden, cliente, chapa o recibo..."
+                                class="w-full rounded-xl border border-[#E5E5E5] bg-white py-2 pr-3 pl-8 text-xs text-[#1A1A1A] focus:border-[#221BE7]"
+                            />
+                        </div>
                         <button
                             v-if="ordenesPendientes.length > 0"
                             type="button"
-                            class="inline-flex items-center gap-2 rounded-xl bg-[#221BE7] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#1b15be] transition"
+                            class="inline-flex items-center gap-2 rounded-xl bg-[#221BE7] px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-[#1b15be]"
                             @click="openConsolidateModal()"
                         >
-                            <AppIcon name="document-text" class-name="h-4 w-4" />
-                            <span>Facturar Cliente / Consolidar</span>
+                            <AppIcon name="file-text" class-name="h-4 w-4" />
+                            <span>Consolidar Directo</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Barra de Acción Múltiple al seleccionar órdenes -->
+                <div
+                    v-if="selectedSinAcumularIds.length > 0"
+                    class="flex flex-col gap-3 rounded-xl border-2 border-blue-500 bg-blue-50 p-3.5 shadow-xs sm:flex-row sm:items-center sm:justify-between"
+                >
+                    <div class="flex items-center gap-3 text-xs">
+                        <span class="rounded-lg bg-blue-600 px-2.5 py-1 font-extrabold text-white">
+                            {{ selectedSinAcumularIds.length }} seleccionada(s)
+                        </span>
+                        <span class="font-bold text-blue-950">
+                            Total acumulado seleccionado: {{ formatGs(selectedSinAcumularTotal) }}
+                        </span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button
+                            type="button"
+                            class="rounded-xl border border-blue-300 bg-white px-3 py-1.5 text-xs font-bold text-blue-900 hover:bg-blue-100 transition"
+                            @click="selectedSinAcumularIds = []"
+                        >
+                            Limpiar selección
+                        </button>
+                        <button
+                            type="button"
+                            class="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-700 transition"
+                            @click="openAccumulateModal(selectedSinAcumularIds)"
+                        >
+                            <AppIcon name="clipboard-list" class-name="h-4 w-4" />
+                            <span>Acumular a Cliente (sin emitir)</span>
                         </button>
                     </div>
                 </div>
 
                 <div class="overflow-hidden rounded-xl border border-[#E5E5E5] bg-white shadow-sm">
-                    <table class="w-full text-left text-xs">
-                        <thead class="bg-[#F5F5F5] uppercase text-[#757575] font-semibold">
-                            <tr>
-                                <th class="px-4 py-3">Comprobante Fiscal</th>
-                                <th class="px-4 py-3">N° Orden</th>
-                                <th class="px-4 py-3">Cliente / RUC</th>
-                                <th class="px-4 py-3">Vehículo</th>
-                                <th class="px-4 py-3">Ítems / Servicios</th>
-                                <th class="px-4 py-3">Origen / Estado Cobro</th>
-                                <th class="px-4 py-3 text-right">Monto Total</th>
-                                <th class="px-4 py-3 text-center">Acción</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-[#E5E5E5]">
-                            <tr v-for="ord in ordenesPendientes" :key="ord.id" class="hover:bg-amber-50/20 transition">
-                                <td class="px-4 py-3">
-                                    <span class="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800">
-                                        <span class="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse"></span>
-                                        Sin Factura asignada
-                                    </span>
-                                </td>
-                                <td class="px-4 py-3 font-mono font-bold text-[#221BE7]">
-                                    #{{ ord.numero_orden }}
-                                </td>
-                                <td class="px-4 py-3">
-                                    <div class="font-bold text-[#1A1A1A]">
-                                        {{ ord.cliente?.nombre_razon_social || 'Consumidor Final' }}
-                                    </div>
-                                    <div class="text-[11px] font-mono text-[#757575]">
-                                        RUC/CI: {{ ord.cliente?.ruc_ci || 'S/N' }}
-                                    </div>
-                                </td>
-                                <td class="px-4 py-3 font-medium text-[#757575]">
-                                    {{ ord.vehiculo ? `${ord.vehiculo.patente} (${ord.vehiculo.modelo})` : 'Mostrador / Sin vehículo' }}
-                                </td>
-                                <td class="px-4 py-3">
-                                    <span class="rounded bg-neutral-100 px-2 py-0.5 text-[10px] font-bold text-[#757575]">
-                                        {{ ord.items?.length || 0 }} ítems
-                                    </span>
-                                </td>
-                                <td class="px-4 py-3 font-semibold">
-                                    <span
-                                        v-if="ord.imputaciones && ord.imputaciones.length > 0"
-                                        class="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800 border border-emerald-200"
-                                    >
-                                        ✓ Cobrado en Caja (Recibo #{{ ord.imputaciones[0]?.cobro?.numero_recibo }})
-                                    </span>
-                                    <span
-                                        v-else-if="ord.estado_pago === 'acumulado_cuenta'"
-                                        class="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-[10px] font-bold text-blue-800 border border-blue-200"
-                                    >
-                                        📁 Acumulado a Cta. Cte.
-                                    </span>
-                                    <span
-                                        v-else
-                                        class="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2.5 py-0.5 text-[10px] font-bold text-[#757575]"
-                                    >
-                                        ⏳ Pendiente de Pago
-                                    </span>
-                                </td>
-                                <td class="px-4 py-3 text-right font-extrabold text-[#1A1A1A]">
-                                    {{ formatGs(ord.total_general) }}
-                                </td>
-                                <td class="px-4 py-3 text-center">
-                                    <button
-                                        type="button"
-                                        class="rounded-lg bg-[#221BE7] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#1b15be] transition shadow-xs"
-                                        @click="openConsolidateModal(ord.cliente_id, ord.id)"
-                                    >
-                                        Facturar este cobro
-                                    </button>
-                                </td>
-                            </tr>
-                            <tr v-if="ordenesPendientes.length === 0">
-                                <td colspan="8" class="py-12 text-center text-[#757575]">
-                                    🎉 ¡Excelente! No hay cobros ni órdenes pendientes de facturación en este momento.
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left text-xs">
+                            <thead class="bg-[#F5F5F5] font-semibold uppercase text-[#757575]">
+                                <tr>
+                                    <th class="w-10 px-4 py-3 text-center">
+                                        <input
+                                            type="checkbox"
+                                            :checked="allFilteredSelected"
+                                            class="rounded border-[#E5E5E5] text-[#221BE7] focus:ring-[#221BE7]"
+                                            title="Seleccionar todas las visibles"
+                                            @change="toggleSelectAllSinAcumular"
+                                        />
+                                    </th>
+                                    <th class="px-4 py-3">N° Orden / Fecha</th>
+                                    <th class="px-4 py-3">Cliente Original / RUC</th>
+                                    <th class="px-4 py-3">Vehículo</th>
+                                    <th class="px-4 py-3">Ítems / Servicios</th>
+                                    <th class="px-4 py-3">Origen / Estado Cobro</th>
+                                    <th class="px-4 py-3 text-right">Monto Total</th>
+                                    <th class="px-4 py-3 text-center">Acción</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-[#E5E5E5]">
+                                <tr
+                                    v-for="ord in filteredOrdenesSinAcumular"
+                                    :key="ord.id"
+                                    class="transition hover:bg-amber-50/20"
+                                    :class="selectedSinAcumularIds.includes(ord.id) ? 'bg-blue-50/40' : ''"
+                                >
+                                    <td class="px-4 py-3 text-center">
+                                        <input
+                                            type="checkbox"
+                                            :checked="selectedSinAcumularIds.includes(ord.id)"
+                                            class="rounded border-[#E5E5E5] text-[#221BE7] focus:ring-[#221BE7]"
+                                            @change="toggleSinAcumularOrder(ord.id)"
+                                        />
+                                    </td>
+                                    <td class="px-4 py-3">
+                                        <p class="font-mono font-bold text-[#221BE7]">#{{ ord.numero_orden }}</p>
+                                        <p class="text-[10px] text-[#757575]">{{ formatDate(ord.fecha_emision) }}</p>
+                                    </td>
+                                    <td class="px-4 py-3">
+                                        <div class="font-bold text-[#1A1A1A]">
+                                            {{ ord.cliente?.nombre_razon_social || 'Consumidor Final' }}
+                                        </div>
+                                        <div class="font-mono text-[11px] text-[#757575]">
+                                            RUC/CI: {{ ord.cliente?.ruc_ci || 'S/N' }}
+                                        </div>
+                                    </td>
+                                    <td class="px-4 py-3 font-medium text-[#757575]">
+                                        {{ ord.vehiculo ? `${ord.vehiculo.patente} (${ord.vehiculo.modelo})` : 'Mostrador / Sin vehículo' }}
+                                    </td>
+                                    <td class="px-4 py-3">
+                                        <div class="flex flex-wrap gap-1">
+                                            <span
+                                                v-for="it in (ord.items || []).slice(0, 2)"
+                                                :key="it.id"
+                                                class="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-[#1A1A1A]"
+                                            >
+                                                {{ it.cantidad }}x {{ it.descripcion_historica }}
+                                            </span>
+                                            <span
+                                                v-if="(ord.items?.length || 0) > 2"
+                                                class="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-bold text-[#757575]"
+                                            >
+                                                +{{ (ord.items?.length || 0) - 2 }} más
+                                            </span>
+                                        </div>
+                                    </td>
+                                    <td class="px-4 py-3 font-semibold">
+                                        <span
+                                            v-if="ord.imputaciones && ord.imputaciones.length > 0"
+                                            class="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800"
+                                        >
+                                            ✓ Cobrado (Recibo #{{ ord.imputaciones[0]?.cobro?.numero_recibo }})
+                                        </span>
+                                        <span
+                                            v-else-if="ord.estado_pago === 'acumulado_cuenta'"
+                                            class="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-100 px-2.5 py-0.5 text-[10px] font-bold text-blue-800"
+                                        >
+                                            📁 Acumulado a Cta. Cte.
+                                        </span>
+                                        <span
+                                            v-else
+                                            class="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2.5 py-0.5 text-[10px] font-bold text-[#757575]"
+                                        >
+                                            ⏳ Pendiente de Pago
+                                        </span>
+                                    </td>
+                                    <td class="px-4 py-3 text-right font-extrabold text-[#1A1A1A]">
+                                        {{ formatGs(ord.total_general) }}
+                                    </td>
+                                    <td class="px-4 py-3 text-center">
+                                        <div class="flex items-center justify-center gap-1.5">
+                                            <button
+                                                type="button"
+                                                class="rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1.5 text-[11px] font-bold text-blue-800 transition hover:bg-blue-100"
+                                                @click="openAccumulateModal([ord.id], ord.cliente_id)"
+                                            >
+                                                📁 Acumular a cliente
+                                            </button>
+                                            <button
+                                                type="button"
+                                                class="rounded-lg bg-[#221BE7] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-xs transition hover:bg-[#1b15be]"
+                                                @click="openConsolidateModal(ord.cliente_id, ord.id)"
+                                            >
+                                                Facturar
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>
+                                <tr v-if="filteredOrdenesSinAcumular.length === 0">
+                                    <td colspan="8" class="py-12 text-center text-[#757575]">
+                                        🎉 No hay órdenes o ventas sin acumular pendientes de asignación.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
         </div>
@@ -909,6 +1388,12 @@ const anularFactura = (factura: Factura) => {
                                         </div>
                                         <p class="text-[11px] text-[#757575] mt-0.5">
                                             {{ orden.vehiculo ? `🚗 ${orden.vehiculo.patente} (${orden.vehiculo.modelo})` : 'Mostrador' }}
+                                            <span
+                                                v-if="orden.cliente && orden.cliente_facturacion_id && orden.cliente.id !== orden.cliente_facturacion_id"
+                                                class="ml-2 rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-[#757575]"
+                                            >
+                                                Original: {{ orden.cliente.nombre_razon_social }}
+                                            </span>
                                         </p>
                                         <div class="mt-1.5 flex flex-wrap gap-1">
                                             <span
@@ -916,7 +1401,7 @@ const anularFactura = (factura: Factura) => {
                                                 :key="it.id"
                                                 class="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-[#757575]"
                                             >
-                                                {{ it.descripcion_historica }} ({{ it.cantidad }}x)
+                                                {{ it.descripcion_historica }} ({{ it.cantidad }}x &bull; {{ formatGs(it.subtotal_bruto ?? Number(it.precio_final_unitario) * Number(it.cantidad)) }})
                                             </span>
                                         </div>
                                     </div>
@@ -944,11 +1429,92 @@ const anularFactura = (factura: Factura) => {
                         >
                             <AppIcon name="check" class-name="h-4 w-4" />
                             <span>
-                                {{ consolidateForm.processing ? 'Emitiendo Factura...' : `Consolidar Factura (${formatGs(calculatedTotals.totalFactura)})` }}
+                                {{ consolidateForm.processing ? 'Emitiendo Factura...' : `Confirmar y Emitir Factura (${formatGs(calculatedTotals.totalFactura)})` }}
                             </span>
                         </button>
                     </div>
                 </form>
+            </div>
+        </Modal>
+
+        <!-- ======================================================== -->
+        <!-- MODAL: ACUMULAR ÓRDENES A CLIENTE (SIN EMITIR AÚN)       -->
+        <!-- ======================================================== -->
+        <Modal :show="isAccumulateModalOpen" max-width="2xl" @close="isAccumulateModalOpen = false">
+            <div class="p-6 space-y-5">
+                <div class="flex items-start justify-between border-b border-[#E5E5E5] pb-3">
+                    <div>
+                        <h2 class="text-base font-extrabold text-[#1A1A1A]">
+                            Acumular Factura a un Cliente
+                        </h2>
+                        <p class="mt-0.5 text-xs text-[#757575]">
+                            Las ventas u órdenes seleccionadas quedarán agrupadas para este cliente sin emitir comprobante fiscal todavía.
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        class="rounded-xl p-1 text-[#757575] hover:bg-[#F5F5F5] hover:text-[#1A1A1A]"
+                        @click="isAccumulateModalOpen = false"
+                    >
+                        <AppIcon name="x" class-name="h-5 w-5" />
+                    </button>
+                </div>
+
+                <!-- Resumen de órdenes a acumular -->
+                <div class="rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] p-3.5 text-xs space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="font-bold text-[#1A1A1A]">
+                            {{ ordersInAccumulateModal.length }} {{ ordersInAccumulateModal.length === 1 ? 'operación seleccionada' : 'operaciones seleccionadas' }}
+                        </span>
+                        <span class="text-sm font-extrabold text-[#221BE7]">
+                            {{ formatGs(accumulateModalTotal) }}
+                        </span>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">
+                        <span
+                            v-for="ord in ordersInAccumulateModal"
+                            :key="ord.id"
+                            class="rounded-lg border border-[#E5E5E5] bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-[#1A1A1A]"
+                        >
+                            #{{ ord.numero_orden }} ({{ formatGs(ord.total_general) }})
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Selector de Cliente con creación rápida -->
+                <div class="rounded-xl border border-blue-200 bg-blue-50/50 p-4">
+                    <ClientBillingSelector
+                        v-model="accumulateForm.cliente_id"
+                        :clientes="allBillingClients"
+                        label="Seleccioná o creá el cliente para acumular *"
+                        @client-created="onClientCreatedInFacturacion"
+                    />
+                    <p v-if="accumulateForm.errors.cliente_id" class="mt-2 text-xs font-bold text-red-600">
+                        {{ accumulateForm.errors.cliente_id }}
+                    </p>
+                    <p v-if="accumulateForm.errors.orden_ids" class="mt-2 text-xs font-bold text-red-600">
+                        {{ accumulateForm.errors.orden_ids }}
+                    </p>
+                </div>
+
+                <div class="flex items-center justify-end gap-3 border-t border-[#E5E5E5] pt-3">
+                    <button
+                        type="button"
+                        class="rounded-xl border border-[#E5E5E5] px-4 py-2 text-xs font-semibold text-[#1A1A1A] hover:bg-[#F5F5F5]"
+                        @click="isAccumulateModalOpen = false"
+                    >
+                        Cancelar
+                    </button>
+                    <button
+                        type="button"
+                        :disabled="accumulateForm.processing || !accumulateForm.cliente_id || accumulateForm.orden_ids.length === 0"
+                        class="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-50"
+                        @click="submitAccumulateToClient"
+                    >
+                        <AppIcon name="check" class-name="h-4 w-4" />
+                        <span>{{ accumulateForm.processing ? 'Acumulando...' : 'Confirmar Acumulación (sin emitir)' }}</span>
+                    </button>
+                </div>
             </div>
         </Modal>
     </AppLayout>

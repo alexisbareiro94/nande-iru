@@ -211,6 +211,8 @@ class CancelSaleAction
                 $orden->estado_operativo = EstadoOperativoOrden::Anulada;
                 $orden->estado_pago = EstadoPagoOrden::Anulado;
                 $orden->estado_facturacion = EstadoFacturacion::NoFacturado;
+                $orden->cliente_facturacion_id = null;
+                $orden->acumulado_facturacion_at = null;
                 $orden->monto_pagado = 0.0;
                 $orden->saldo_pendiente = 0.0;
                 $orden->anulacion_motivo = $motivo;

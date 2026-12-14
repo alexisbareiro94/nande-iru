@@ -408,6 +408,7 @@ export interface Orden {
     tenant_id: number;
     numero_orden: string;
     cliente_id: number;
+    cliente_facturacion_id?: number | null;
     vehiculo_id: number | null;
     vendedor_id: number | null;
     origen: 'taller' | 'mostrador' | 'caja_rapida' | string;
@@ -415,6 +416,7 @@ export interface Orden {
     estado_operativo: 'en_proceso' | 'finalizada_taller' | 'completada' | 'anulada';
     estado_pago: 'pendiente' | 'acumulado_cuenta' | 'parcial' | 'pagado';
     estado_facturacion: 'no_facturado' | 'facturado_parcial' | 'facturado_total';
+    acumulado_facturacion_at?: string | null;
     subtotal_bruto: number | string;
     descuento_total: number | string;
     total_gravado_10: number | string;
@@ -433,6 +435,7 @@ export interface Orden {
     anulado_by: number | null;
     anulado_at: string | null;
     cliente?: Cliente;
+    cliente_facturacion?: Cliente | null;
     vehiculo?: Vehiculo;
     orden_trabajo?: OrdenTrabajo;
     items?: OrdenItem[];
@@ -441,6 +444,27 @@ export interface Orden {
     creator?: { id: number; name: string };
     created_at?: string;
     updated_at?: string;
+}
+
+export interface GrupoAcumuladoFacturacion {
+    cliente_id: number;
+    cliente: {
+        id: number;
+        nombre_razon_social: string;
+        ruc_ci: string | null;
+        telefono?: string | null;
+    } | null;
+    ordenes_count: number;
+    total_monto: number;
+    total_gravado_10: number;
+    total_iva_10: number;
+    total_gravado_5: number;
+    total_iva_5: number;
+    total_exento: number;
+    total_iva: number;
+    todas_pagadas: boolean;
+    condicion_sugerida: 'contado' | 'credito';
+    ordenes: Orden[];
 }
 
 export interface ProximaFactura {

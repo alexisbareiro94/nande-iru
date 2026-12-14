@@ -86,13 +86,17 @@ class EndOfMonthInvoicingReminderService
                 'tenant_id',
                 'numero_orden',
                 'cliente_id',
+                'cliente_facturacion_id',
                 'estado_pago',
                 'estado_facturacion',
                 'total_general',
                 'saldo_pendiente',
                 'fecha_emision',
             ])
-            ->with(['cliente:id,nombre_razon_social,ruc_ci'])
+            ->with([
+                'cliente:id,nombre_razon_social,ruc_ci',
+                'clienteFacturacion:id,nombre_razon_social,ruc_ci',
+            ])
             ->get();
 
         $totalOrdenes = $ordenesPendientes->count();
@@ -102,11 +106,12 @@ class EndOfMonthInvoicingReminderService
         $ordenesAcumuladasCuenta = $ordenesCuenta->count();
         $montoAcumuladoCuenta = (float) $ordenesCuenta->sum('total_general');
 
-        // Agrupar por cliente para obtener resumen por cliente
+        // Agrupar por cliente de facturación efectivo (acumulado o titular de la orden)
         $clientesGrouped = $ordenesPendientes
-            ->groupBy('cliente_id')
+            ->groupBy(fn (Orden $orden): int => (int) ($orden->cliente_facturacion_id ?? $orden->cliente_id))
             ->map(function ($orders, $clienteId) {
-                $primerCliente = $orders->first()?->cliente;
+                $primerOrden = $orders->first();
+                $primerCliente = $primerOrden?->clienteFacturacion ?? $primerOrden?->cliente;
 
                 return [
                     'cliente_id' => (int) $clienteId,

@@ -12,6 +12,7 @@ use App\Models\FacturaItem;
 use App\Models\FacturaOrden;
 use App\Models\Orden;
 use App\Models\Timbrado;
+use App\Services\EndOfMonthInvoicingReminderService;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Database\Eloquent\Collection;
@@ -69,7 +70,8 @@ class ConsolidatePendingInvoiceAction
 
             // 3. Validar estado de cada orden
             foreach ($ordenes as $orden) {
-                if ((int) $orden->cliente_id !== (int) $cliente->id) {
+                $titularFacturacionId = $orden->cliente_facturacion_id ?? $orden->cliente_id;
+                if ((int) $titularFacturacionId !== (int) $cliente->id) {
                     throw new DomainException("La orden #{$orden->numero_orden} no pertenece al cliente '{$cliente->nombre_razon_social}'.");
                 }
 
@@ -262,11 +264,10 @@ class ConsolidatePendingInvoiceAction
 
             $factura = $factura->load(['cliente', 'items', 'ordenes']);
 
-            app(\App\Services\EndOfMonthInvoicingReminderService::class)->clearCache($tenantId);
+            app(EndOfMonthInvoicingReminderService::class)->clearCache($tenantId);
 
             return $factura;
 
         });
     }
 }
-

@@ -26,6 +26,7 @@ class Orden extends Model
         'tenant_id',
         'numero_orden',
         'cliente_id',
+        'cliente_facturacion_id',
         'vehiculo_id',
         'vendedor_id',
         'origen',
@@ -33,6 +34,7 @@ class Orden extends Model
         'estado_operativo',
         'estado_pago',
         'estado_facturacion',
+        'acumulado_facturacion_at',
         'subtotal_bruto',
         'descuento_total',
         'total_gravado_10',
@@ -59,6 +61,7 @@ class Orden extends Model
     {
         return [
             'fecha_emision' => 'datetime',
+            'acumulado_facturacion_at' => 'datetime',
             'anulado_at' => 'datetime',
             'origen' => OrigenOrden::class,
             'estado_operativo' => EstadoOperativoOrden::class,
@@ -82,6 +85,11 @@ class Orden extends Model
     public function cliente(): BelongsTo
     {
         return $this->belongsTo(Cliente::class);
+    }
+
+    public function clienteFacturacion(): BelongsTo
+    {
+        return $this->belongsTo(Cliente::class, 'cliente_facturacion_id');
     }
 
     public function vehiculo(): BelongsTo

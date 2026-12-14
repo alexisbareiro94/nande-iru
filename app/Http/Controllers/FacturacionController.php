@@ -3,14 +3,21 @@
 namespace App\Http\Controllers;
 
 use App\Actions\Caja\ProcessCashRegisterPaymentAction;
+use App\Actions\Clientes\CreateClienteAction;
+use App\Actions\Facturacion\AssignOrdersToBillingClientAction;
 use App\Actions\Facturacion\ConsolidatePendingInvoiceAction;
 use App\Actions\Facturacion\GetNextInvoiceNumberAction;
 use App\Actions\Facturacion\VoidInvoiceAction;
 use App\Enums\EstadoFacturacion;
 use App\Enums\EstadoOperativoOrden;
+use App\Enums\EstadoPagoOrden;
 use App\Enums\EstadoSesionCaja;
+use App\Enums\TasaIva;
+use App\Http\Requests\Facturacion\AccumulateOrdersForBillingRequest;
 use App\Http\Requests\Facturacion\ConsolidateInvoiceRequest;
 use App\Http\Requests\Facturacion\PayConsolidatedInvoiceRequest;
+use App\Http\Requests\Facturacion\QuickStoreBillingClientRequest;
+use App\Http\Requests\Facturacion\UnaccumulateOrdersForBillingRequest;
 use App\Models\Cliente;
 use App\Models\Factura;
 use App\Models\Orden;
@@ -18,6 +25,7 @@ use App\Models\SesionCaja;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\EndOfMonthInvoicingReminderService;
+use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -65,22 +73,108 @@ class FacturacionController extends Controller
             ->where('estado_facturacion', EstadoFacturacion::NoFacturado)
             ->with([
                 'cliente:id,nombre_razon_social,ruc_ci,saldo_pendiente_cache',
+                'clienteFacturacion:id,nombre_razon_social,ruc_ci,telefono,saldo_pendiente_cache',
                 'vehiculo:id,patente,modelo',
                 'items:id,orden_id,descripcion_historica,cantidad,precio_final_unitario,subtotal_bruto,tasa_iva',
                 'imputaciones.cobro:id,numero_recibo,fecha_cobro,monto_total_cobrado',
             ])
             ->orderByDesc('id')
-            ->take(100)
             ->get();
 
-        // Clientes con órdenes pendientes de facturación para el selector del modal
+        $ordenesAcumuladas = $ordenesPendientes->filter(
+            fn (Orden $orden): bool => $orden->cliente_facturacion_id !== null
+        );
+        $ordenesSinAcumular = $ordenesPendientes->filter(
+            fn (Orden $orden): bool => $orden->cliente_facturacion_id === null
+        )->values();
+
+        $gruposAcumulados = $ordenesAcumuladas
+            ->groupBy('cliente_facturacion_id')
+            ->map(function ($orders, $clienteFacturacionId): array {
+                /** @var Orden $primeraOrden */
+                $primeraOrden = $orders->first();
+                $clienteFact = $primeraOrden->clienteFacturacion;
+
+                $gravado10 = 0.0;
+                $gravado5 = 0.0;
+                $exento = 0.0;
+
+                foreach ($orders as $orden) {
+                    foreach ($orden->items as $item) {
+                        $subtotal = round((float) $item->subtotal_bruto, 2);
+                        if ($subtotal <= 0) {
+                            continue;
+                        }
+                        $tasa = $item->tasa_iva instanceof TasaIva
+                            ? $item->tasa_iva->value
+                            : (int) $item->tasa_iva;
+
+                        if ($tasa === 10) {
+                            $gravado10 += $subtotal;
+                        } elseif ($tasa === 5) {
+                            $gravado5 += $subtotal;
+                        } else {
+                            $exento += $subtotal;
+                        }
+                    }
+                }
+
+                $gravado10 = round($gravado10, 2);
+                $gravado5 = round($gravado5, 2);
+                $exento = round($exento, 2);
+                $iva10 = round($gravado10 / 11, 2);
+                $iva5 = round($gravado5 / 21, 2);
+                $totalIva = round($iva10 + $iva5, 2);
+                $totalFactura = round($gravado10 + $gravado5 + $exento, 2);
+                $todasPagadas = $orders->every(
+                    fn (Orden $orden): bool => $orden->estado_pago === EstadoPagoOrden::Pagado
+                );
+
+                return [
+                    'cliente_id' => (int) $clienteFacturacionId,
+                    'cliente' => $clienteFact ? [
+                        'id' => $clienteFact->id,
+                        'nombre_razon_social' => $clienteFact->nombre_razon_social,
+                        'ruc_ci' => $clienteFact->ruc_ci,
+                        'telefono' => $clienteFact->telefono,
+                    ] : null,
+                    'ordenes_count' => $orders->count(),
+                    'total_monto' => $totalFactura > 0 ? $totalFactura : round((float) $orders->sum('total_general'), 2),
+                    'total_gravado_10' => $gravado10,
+                    'total_iva_10' => $iva10,
+                    'total_gravado_5' => $gravado5,
+                    'total_iva_5' => $iva5,
+                    'total_exento' => $exento,
+                    'total_iva' => $totalIva,
+                    'todas_pagadas' => $todasPagadas,
+                    'condicion_sugerida' => $todasPagadas ? 'contado' : 'credito',
+                    'ordenes' => $orders->values()->all(),
+                ];
+            })
+            ->sortByDesc('total_monto')
+            ->values()
+            ->all();
+
+        // Clientes con órdenes pendientes de facturación para el selector del modal de emisión
         $clientesConPendientes = Cliente::where('tenant_id', $tenantId)
-            ->whereHas('ordenes', function ($q): void {
-                $q->where('estado_operativo', '!=', EstadoOperativoOrden::Anulada)
-                    ->where('estado_facturacion', EstadoFacturacion::NoFacturado);
+            ->where(function ($q): void {
+                $q->whereHas('ordenes', function ($sub): void {
+                    $sub->where('estado_operativo', '!=', EstadoOperativoOrden::Anulada)
+                        ->where('estado_facturacion', EstadoFacturacion::NoFacturado)
+                        ->whereNull('cliente_facturacion_id');
+                })->orWhereHas('ordenesFacturacion', function ($sub): void {
+                    $sub->where('estado_operativo', '!=', EstadoOperativoOrden::Anulada)
+                        ->where('estado_facturacion', EstadoFacturacion::NoFacturado);
+                });
             })
             ->orderBy('nombre_razon_social')
             ->get(['id', 'nombre_razon_social', 'ruc_ci', 'saldo_pendiente_cache']);
+
+        // Catálogo completo de clientes activos para acumular facturas sin emitir aún
+        $clientesTodos = Cliente::where('tenant_id', $tenantId)
+            ->where('activo', true)
+            ->orderBy('nombre_razon_social')
+            ->get(['id', 'nombre_razon_social', 'ruc_ci', 'telefono', 'tipo_cliente', 'direccion']);
 
         // Sesión activa del cajero
         $sesionActiva = SesionCaja::where('tenant_id', $tenantId)
@@ -103,16 +197,20 @@ class FacturacionController extends Controller
                 ->where('estado', 'anulada')
                 ->whereDate('fecha_emision', '>=', $inicioMes)
                 ->count(),
-            'ordenes_pendientes_facturacion' => Orden::where('tenant_id', $tenantId)
-                ->where('estado_operativo', '!=', EstadoOperativoOrden::Anulada)
-                ->where('estado_facturacion', EstadoFacturacion::NoFacturado)
-                ->count(),
+            'ordenes_pendientes_facturacion' => $ordenesPendientes->count(),
+            'clientes_acumulados_count' => count($gruposAcumulados),
+            'ordenes_acumuladas_count' => $ordenesAcumuladas->count(),
+            'monto_acumulado_total' => round((float) $ordenesAcumuladas->sum('total_general'), 2),
+            'ordenes_sin_acumular_count' => $ordenesSinAcumular->count(),
         ];
 
         return Inertia::render('Facturacion/Index', [
             'facturas' => $facturas,
             'ordenesPendientes' => $ordenesPendientes,
+            'gruposAcumulados' => $gruposAcumulados,
+            'ordenesSinAcumular' => $ordenesSinAcumular,
             'clientes' => $clientesConPendientes,
+            'clientesTodos' => $clientesTodos,
             'sesionActiva' => $sesionActiva,
             'proximaFactura' => $nextInvoiceAction->execute($tenantId),
             'filters' => [
@@ -151,6 +249,96 @@ class FacturacionController extends Controller
 
         return redirect()->route('facturas.show', $factura)
             ->with('success', "Factura N° {$factura->nro_completo} generada exitosamente por un total de ".number_format((float) $factura->total_factura, 0, ',', '.').' Gs.');
+    }
+
+    public function accumulateToClient(
+        AccumulateOrdersForBillingRequest $request,
+        AssignOrdersToBillingClientAction $action
+    ): RedirectResponse {
+        /** @var User $user */
+        $user = $request->user();
+        $tenantId = (int) $user->tenant_id;
+
+        /** @var array{
+         *     cliente_id: int,
+         *     orden_ids: list<int>
+         * } $validated */
+        $validated = $request->validated();
+
+        try {
+            $ordenes = $action->execute($tenantId, $validated['orden_ids'], (int) $validated['cliente_id']);
+            $clienteNombre = $ordenes->first()?->clienteFacturacion?->nombre_razon_social ?? 'el cliente seleccionado';
+            $cantidad = $ordenes->count();
+
+            return redirect()->back()->with(
+                'success',
+                "{$cantidad} orden(es) acumulada(s) para facturar a '{$clienteNombre}' (sin emitir factura aún)."
+            );
+        } catch (DomainException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+    }
+
+    public function removeAccumulation(
+        UnaccumulateOrdersForBillingRequest $request,
+        AssignOrdersToBillingClientAction $action
+    ): RedirectResponse {
+        /** @var User $user */
+        $user = $request->user();
+        $tenantId = (int) $user->tenant_id;
+
+        /** @var array{
+         *     orden_ids: list<int>
+         * } $validated */
+        $validated = $request->validated();
+
+        try {
+            $ordenes = $action->execute($tenantId, $validated['orden_ids'], null);
+            $cantidad = $ordenes->count();
+
+            return redirect()->back()->with(
+                'success',
+                "Se quitó la acumulación de {$cantidad} orden(es)."
+            );
+        } catch (DomainException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+    }
+
+    public function quickStoreClient(
+        QuickStoreBillingClientRequest $request,
+        CreateClienteAction $action
+    ): JsonResponse {
+        /** @var User $user */
+        $user = $request->user();
+        $tenantId = (int) $user->tenant_id;
+
+        /** @var array{
+         *     nombre_razon_social: string,
+         *     tipo_cliente?: ?string,
+         *     ruc_ci: string,
+         *     telefono?: ?string,
+         *     direccion?: ?string
+         * } $validated */
+        $validated = $request->validated();
+
+        $cliente = $action->execute($tenantId, [
+            ...$validated,
+            'permite_cuenta_corriente' => false,
+            'limite_credito' => 0,
+            'activo' => true,
+        ]);
+
+        return response()->json([
+            'cliente' => $cliente->only([
+                'id',
+                'nombre_razon_social',
+                'ruc_ci',
+                'telefono',
+                'tipo_cliente',
+                'direccion',
+            ]),
+        ], 201);
     }
 
     public function show(Factura $factura, Request $request): Response

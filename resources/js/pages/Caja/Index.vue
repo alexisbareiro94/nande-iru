@@ -2,6 +2,8 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { cancelSale, destroySaleWithoutTrace } from '@/actions/App/Http/Controllers/CajaController';
+import { accumulateToClient } from '@/actions/App/Http/Controllers/FacturacionController';
+import ClientBillingSelector, { type BillingClientOption } from '../../components/Facturacion/ClientBillingSelector.vue';
 import AppIcon from '../../components/ui/AppIcon.vue';
 import Modal from '../../components/ui/Modal.vue';
 import { usePermissions } from '../../composables/usePermissions';
@@ -413,6 +415,33 @@ const postCobroInvoiceForm = useForm({
     condicion_venta: 'contado',
 });
 
+const postCobroAccumulateForm = useForm({
+    cliente_id: null as number | null,
+    orden_ids: [] as number[],
+});
+
+const postCobroCreatedClients = ref<BillingClientOption[]>([]);
+
+const availableBillingClients = computed<BillingClientOption[]>(() => {
+    const byId = new Map<number, BillingClientOption>();
+    for (const c of props.clientes) {
+        byId.set(c.id, {
+            id: c.id,
+            nombre_razon_social: c.nombre_razon_social,
+            ruc_ci: c.ruc_ci,
+            telefono: c.telefono,
+        });
+    }
+    for (const c of postCobroCreatedClients.value) {
+        byId.set(c.id, c);
+    }
+    return Array.from(byId.values());
+});
+
+const onPostCobroClientCreated = (cliente: BillingClientOption) => {
+    postCobroCreatedClients.value.push(cliente);
+};
+
 const postCobroNumeroFacturaVisual = computed(() => {
     const est = String(postCobroInvoiceForm.establecimiento || '001').padStart(3, '0');
     const pto = String(postCobroInvoiceForm.punto_expedicion || '001').padStart(3, '0');
@@ -434,6 +463,11 @@ const setupPostCobroModal = (data: PostCobroData) => {
     postCobroInvoiceForm.razon_social_impresa = data.cliente_nombre || '';
     postCobroInvoiceForm.ruc_ci_impreso = data.cliente_ruc || '44444401-7';
     postCobroInvoiceForm.condicion_venta = 'contado';
+
+    const esConsumidorFinal = !data.cliente_id || data.cliente_ruc === '44444401-7';
+    postCobroAccumulateForm.clearErrors();
+    postCobroAccumulateForm.cliente_id = esConsumidorFinal ? null : data.cliente_id;
+    postCobroAccumulateForm.orden_ids = data.orden_ids || [];
 
     isPostCobroModalOpen.value = true;
 };
@@ -488,9 +522,18 @@ const submitPostCobroFactura = () => {
 };
 
 const confirmPostCobroAcumulado = () => {
-    isPostCobroModalOpen.value = false;
-    postCobroInfo.value = null;
-    alert('El cobro quedó en espera de facturación. Podrás consolidarlo y emitir la factura preimpresa cuando lo requieras desde el módulo de Facturas.');
+    if (!postCobroAccumulateForm.cliente_id) {
+        postCobroAccumulateForm.setError('cliente_id', 'Debe seleccionar o crear un cliente para acumular la factura.');
+        return;
+    }
+
+    postCobroAccumulateForm.post(accumulateToClient.url(), {
+        preserveScroll: true,
+        onSuccess: () => {
+            isPostCobroModalOpen.value = false;
+            postCobroInfo.value = null;
+        },
+    });
 };
 
 const closePostCobroModal = () => {
@@ -3740,16 +3783,28 @@ const submitDeleteSaleWithoutTrace = () => {
                 </div>
 
                 <!-- Panel 2: Dejar Acumulado -->
-                <div v-if="postCobroActionChoice === 'acumular'" class="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs space-y-2">
+                <div v-if="postCobroActionChoice === 'acumular'" class="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs space-y-3">
                     <div class="flex items-center gap-2 text-blue-900 font-bold text-sm">
                         <AppIcon name="clipboard-list" class-name="h-4 w-4 text-blue-700" />
-                        <span>Cobro Acumulado en Bandeja de Facturación</span>
+                        <span>Acumular Factura a un Cliente (sin emitir aún)</span>
                     </div>
-                    <p class="text-blue-800 leading-relaxed">
-                        Este cobro quedará guardado con su Recibo Oficial y aparecerá en el módulo de <strong>Facturas</strong> bajo la pestaña <em>"⚠️ Estos cobros hay que facturarlos"</em> sin número de comprobante asignado.
+
+                    <ClientBillingSelector
+                        v-model="postCobroAccumulateForm.cliente_id"
+                        :clientes="availableBillingClients"
+                        label="¿A qué cliente querés acumular esta venta?"
+                        @client-created="onPostCobroClientCreated"
+                    />
+
+                    <p v-if="postCobroAccumulateForm.errors.cliente_id" class="text-[11px] font-bold text-red-600">
+                        {{ postCobroAccumulateForm.errors.cliente_id }}
                     </p>
-                    <p class="text-[11px] text-blue-700">
-                        Podrás consolidarlo junto con otras ventas a fin de mes o emitir la factura cuando el cliente la solicite.
+                    <p v-if="postCobroAccumulateForm.errors.orden_ids" class="text-[11px] font-bold text-red-600">
+                        {{ postCobroAccumulateForm.errors.orden_ids }}
+                    </p>
+
+                    <p class="text-[11px] text-blue-800 leading-relaxed">
+                        La operación quedará acumulada a nombre de este cliente en el módulo de <strong>Facturas</strong> para emitir la factura consolidada cuando corresponda, manteniendo intacto el registro original de caja/taller.
                     </p>
                 </div>
 
@@ -3797,11 +3852,12 @@ const submitDeleteSaleWithoutTrace = () => {
                         <button
                             v-else-if="postCobroActionChoice === 'acumular'"
                             type="button"
-                            class="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-700 transition"
+                            :disabled="postCobroAccumulateForm.processing || !postCobroAccumulateForm.cliente_id || postCobroAccumulateForm.orden_ids.length === 0"
+                            class="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50 transition"
                             @click="confirmPostCobroAcumulado"
                         >
                             <AppIcon name="check" class-name="h-4 w-4" />
-                            <span>Confirmar y Dejar Acumulado</span>
+                            <span>{{ postCobroAccumulateForm.processing ? 'Acumulando...' : 'Confirmar y Acumular' }}</span>
                         </button>
 
                         <button

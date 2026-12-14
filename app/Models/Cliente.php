@@ -58,6 +58,11 @@ class Cliente extends Model
         return $this->hasMany(Orden::class);
     }
 
+    public function ordenesFacturacion(): HasMany
+    {
+        return $this->hasMany(Orden::class, 'cliente_facturacion_id');
+    }
+
     public function facturas(): HasMany
     {
         return $this->hasMany(Factura::class);

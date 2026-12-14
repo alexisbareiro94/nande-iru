@@ -18,6 +18,7 @@ use App\Http\Controllers\GastoOperativoController;
 use App\Http\Controllers\KardexController;
 use App\Http\Controllers\LiquidacionSalarioController;
 use App\Http\Controllers\MarcaController;
+use App\Http\Controllers\PrecioController;
 use App\Http\Controllers\PresupuestoController;
 use App\Http\Controllers\ProductoController;
 use App\Http\Controllers\ProfileController;
@@ -95,6 +96,10 @@ Route::middleware(['auth', 'tenant'])->group(function (): void {
 
     // Fase 2: Inventario, Servicios, Compras y Kardex - Consulta para todos los usuarios autenticados
     Route::get('productos', [ProductoController::class, 'index'])->name('productos.index');
+    Route::get('precios', [PrecioController::class, 'index'])->name('precios.index');
+    Route::post('precios/analizar', [PrecioController::class, 'analyze'])->name('precios.analyze');
+    Route::post('precios/actualizar', [PrecioController::class, 'bulkUpdate'])->name('precios.bulk-update');
+    Route::post('precios/productos', [PrecioController::class, 'quickStoreProducto'])->name('precios.productos.store');
     Route::get('servicios', [CatalogoServicioController::class, 'index'])->name('servicios.index');
     Route::get('compras', [CompraController::class, 'index'])->name('compras.index');
     Route::get('compras/{compra}', [CompraController::class, 'show'])->name('compras.show')->whereNumber('compra');

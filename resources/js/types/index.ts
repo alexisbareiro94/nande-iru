@@ -997,6 +997,81 @@ export interface Presupuesto {
     updated_at: string;
 }
 
+export type ModoMargenPrecio = 'mantener_actual' | 'porcentaje_fijo';
+
+export interface PreciosConfiguracion {
+    cotizacion_dolar: number;
+    cotizacion_actualizada_at: string | null;
+    modo_margen: ModoMargenPrecio;
+    margen_porcentaje: number;
+    redondeo_gs: number;
+    ultimo_proveedor_id: number | null;
+}
+
+export interface PrecioCoincidenciaItem {
+    producto_id: number;
+    nombre: string;
+    codigo_sku: string | null;
+    medida_cubierta: string;
+    marca: string | null;
+    categoria: string | null;
+    stock_actual: number;
+    costo_actual_gs: number;
+    precio_venta_actual_gs: number;
+    margen_actual_porcentaje: number | null;
+    precio_usd: number;
+    medida_lista: string;
+    aro: string | null;
+    tipo_coincidencia: 'exacto' | 'exacto_nombre' | 'medida_base';
+    costo_nuevo_gs: number;
+    precio_venta_nuevo_gs: number;
+    margen_aplicado_porcentaje: number;
+    diferencia_costo_gs: number;
+    diferencia_costo_porcentaje: number | null;
+}
+
+export interface PrecioNoRegistradoItem {
+    index: number;
+    linea_numero: number;
+    aro: string | null;
+    medida_display: string;
+    medida_base: string;
+    sufijo: string | null;
+    medida_normalizada: string;
+    medida_base_normalizada: string;
+    precio_usd: number;
+    costo_nuevo_gs: number;
+    precio_venta_nuevo_gs: number;
+}
+
+export interface PrecioLineaNoReconocida {
+    linea_numero: number;
+    texto: string;
+}
+
+export interface PrecioAnalyzeResponse {
+    coincidencias: PrecioCoincidenciaItem[];
+    no_registrados: PrecioNoRegistradoItem[];
+    lineas_no_reconocidas: PrecioLineaNoReconocida[];
+    advertencias: string[];
+    resumen: {
+        total_items_lista: number;
+        total_coincidencias: number;
+        total_con_stock: number;
+        total_no_registrados: number;
+        total_no_reconocidas: number;
+    };
+    parametros: {
+        proveedor_id: number;
+        cotizacion_dolar: number;
+        cotizacion_actualizada_at: string;
+        modo_margen: ModoMargenPrecio;
+        margen_porcentaje: number;
+        redondeo_gs: number;
+    };
+}
+
+
 
 
 

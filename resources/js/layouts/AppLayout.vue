@@ -109,6 +109,7 @@ const rawGroups: NavGroup[] = [
         icon: 'package',
         items: [
             { name: 'Productos / Stock', href: '/productos', icon: 'package', exact: false },
+            { name: 'Precios', href: '/precios', icon: 'dollar-sign', exact: false },
             { name: 'Compras', href: '/compras', icon: 'shopping-cart', exact: false, roles: ['admin', 'jefe_taller'] },
             { name: 'Kardex', href: '/kardex', icon: 'clipboard-list', exact: false, roles: ['admin', 'jefe_taller'] },
             { name: 'Proveedores', href: '/proveedores', icon: 'truck', exact: false, roles: ['admin', 'jefe_taller'] },

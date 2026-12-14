@@ -163,12 +163,9 @@ class ImportServiciosExcelAction
             $categoriasMap[mb_strtolower(trim($categoria->nombre), 'UTF-8')] = $categoria;
         }
 
-        /** @var array<string, CatalogoServicio> $serviciosByNombre */
-        $serviciosByNombre = [];
         /** @var array<string, CatalogoServicio> $serviciosByCodigo */
         $serviciosByCodigo = [];
         foreach (CatalogoServicio::where('tenant_id', $tenantId)->get() as $servicio) {
-            $serviciosByNombre[mb_strtolower(trim($servicio->nombre), 'UTF-8')] = $servicio;
             if (! empty($servicio->codigo)) {
                 $serviciosByCodigo[mb_strtolower(trim((string) $servicio->codigo), 'UTF-8')] = $servicio;
             }
@@ -176,8 +173,6 @@ class ImportServiciosExcelAction
 
         $errors = [];
         $preparedRows = [];
-        /** @var array<string, int> $seenNombresInFile */
-        $seenNombresInFile = [];
         /** @var array<string, int> $seenCodigosInFile */
         $seenCodigosInFile = [];
 
@@ -215,16 +210,7 @@ class ImportServiciosExcelAction
                 $rowHasError = true;
             }
 
-            if ($nombre !== '') {
-                $nombreLower = mb_strtolower($nombre, 'UTF-8');
-                if (isset($seenNombresInFile[$nombreLower])) {
-                    $errors[] = "Fila {$rowNum}: El servicio '{$nombre}' está duplicado dentro del archivo (ya apareció en la fila {$seenNombresInFile[$nombreLower]}).";
-                    $rowHasError = true;
-                } else {
-                    $seenNombresInFile[$nombreLower] = $rowNum;
-                }
-            }
-
+            $existingService = null;
             if ($codigo !== '') {
                 $codigoLower = mb_strtolower($codigo, 'UTF-8');
                 if (isset($seenCodigosInFile[$codigoLower])) {
@@ -233,22 +219,14 @@ class ImportServiciosExcelAction
                 } else {
                     $seenCodigosInFile[$codigoLower] = $rowNum;
                 }
-            }
 
-            $existingByCodigo = $codigo !== '' ? ($serviciosByCodigo[mb_strtolower($codigo, 'UTF-8')] ?? null) : null;
-            $existingByNombre = $nombre !== '' ? ($serviciosByNombre[mb_strtolower($nombre, 'UTF-8')] ?? null) : null;
-            $existingService = null;
-
-            if ($existingByCodigo !== null && $existingByNombre !== null && $existingByCodigo->id !== $existingByNombre->id) {
-                $errors[] = "Fila {$rowNum}: Conflicto entre el código '{$codigo}' y el nombre '{$nombre}', ya que pertenecen a servicios distintos en el catálogo.";
-                $rowHasError = true;
-            } elseif ($existingByCodigo !== null || $existingByNombre !== null) {
-                $matched = $existingByCodigo ?? $existingByNombre;
-                if (! $actualizarExistentes) {
-                    $errors[] = "Fila {$rowNum}: El servicio '{$nombre}'".($codigo !== '' ? " (código {$codigo})" : '')." ya existe en el catálogo. Active 'Actualizar existentes' si desea modificarlo.";
-                    $rowHasError = true;
-                } else {
-                    $existingService = $matched;
+                if (isset($serviciosByCodigo[$codigoLower])) {
+                    if (! $actualizarExistentes) {
+                        $errors[] = "Fila {$rowNum}: El 'codigo' ({$codigo}) ya existe en el catálogo. Active 'Actualizar existentes' si desea modificarlo.";
+                        $rowHasError = true;
+                    } else {
+                        $existingService = $serviciosByCodigo[$codigoLower];
+                    }
                 }
             }
 

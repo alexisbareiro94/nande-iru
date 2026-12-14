@@ -27,9 +27,6 @@ class UpdateCatalogoServicioRequest extends FormRequest
                 'required',
                 'string',
                 'max:150',
-                Rule::unique('catalogo_servicios', 'nombre')
-                    ->where('tenant_id', $tenantId)
-                    ->ignore($servicioId),
             ],
             'codigo' => [
                 'nullable',
@@ -60,7 +57,6 @@ class UpdateCatalogoServicioRequest extends FormRequest
     {
         return [
             'nombre.required' => 'El nombre del servicio es obligatorio.',
-            'nombre.unique' => 'Ya existe un servicio con este nombre en su empresa.',
             'precio_base.required' => 'El precio base del servicio es obligatorio.',
         ];
     }

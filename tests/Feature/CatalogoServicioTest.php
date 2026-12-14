@@ -100,21 +100,26 @@ test('user can create a workshop service', function () {
     ]);
 });
 
-test('service name must be unique per tenant', function () {
+test('services can share the same name within a tenant', function () {
     $tenant = Tenant::factory()->create();
     $user = User::factory()->create(['tenant_id' => $tenant->id]);
 
     CatalogoServicio::factory()->create([
         'tenant_id' => $tenant->id,
         'nombre' => 'Alineación Completa',
+        'codigo' => 'SRV-ALIN-01',
+        'precio_base' => 120000,
     ]);
 
     $response = $this->actingAs($user)->post(route('servicios.store'), [
         'nombre' => 'Alineación Completa',
+        'codigo' => 'SRV-ALIN-02',
         'precio_base' => 150000,
     ]);
 
-    $response->assertSessionHasErrors('nombre');
+    $response->assertRedirect();
+    $response->assertSessionHasNoErrors();
+    expect(CatalogoServicio::where('tenant_id', $tenant->id)->where('nombre', 'Alineación Completa')->count())->toBe(2);
 });
 
 test('user can update a workshop service', function () {

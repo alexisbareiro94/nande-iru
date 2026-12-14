@@ -340,3 +340,26 @@ test('non xlsx files are rejected by validation', function () {
         ->post(route('servicios.import'), ['archivo' => $fakeTxt])
         ->assertSessionHasErrors('archivo');
 });
+
+
+test('services import allows multiple services with the same name', function () {
+    $tenant = Tenant::factory()->create();
+    $admin = User::factory()->create([
+        'tenant_id' => $tenant->id,
+        'rol' => RolUsuario::Admin,
+    ]);
+
+    $file = makeUploadedXlsx(ImportServiciosExcelAction::TEMPLATE_HEADERS, [
+        ['Servicio Gomería', '', 'Gomería', 'Auto', 30000, 10000, 10, 20, 'SI'],
+        ['Servicio Gomería', '', 'Gomería', 'Camioneta', 50000, 15000, 10, 30, 'SI'],
+        ['Servicio Gomería', 'SRV-GOM-CAM', 'Gomería', 'Camión', 80000, 25000, 10, 45, 'SI'],
+    ]);
+
+    $this->actingAs($admin)
+        ->post(route('servicios.import'), ['archivo' => $file])
+        ->assertRedirect()
+        ->assertSessionHas('success')
+        ->assertSessionHasNoErrors();
+
+    expect(CatalogoServicio::where('tenant_id', $tenant->id)->where('nombre', 'Servicio Gomería')->count())->toBe(3);
+});

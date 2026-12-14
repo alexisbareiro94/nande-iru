@@ -231,7 +231,7 @@ class CajaController extends Controller
 
         /** @var array{
          *     sesion_caja_id: int,
-         *     cliente_id: int,
+         *     cliente_id?: ?int,
          *     orden_ids: list<int>,
          *     tipo_facturacion?: ?string,
          *     factura_timbrado?: ?string,
@@ -250,6 +250,9 @@ class CajaController extends Controller
         $validated = $request->validated();
 
         if (($validated['tipo_facturacion'] ?? '') === 'acumular') {
+            if (empty($validated['cliente_id'])) {
+                return redirect()->back()->with('error', 'Debe asignar un cliente a la orden para acumular en cuenta corriente.');
+            }
             $cliente = Cliente::where('tenant_id', $tenantId)->findOrFail($validated['cliente_id']);
             foreach ($validated['orden_ids'] as $ordId) {
                 $orden = Orden::where('tenant_id', $tenantId)->findOrFail($ordId);

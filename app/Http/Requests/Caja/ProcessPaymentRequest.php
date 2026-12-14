@@ -21,7 +21,7 @@ class ProcessPaymentRequest extends FormRequest
 
         return [
             'sesion_caja_id' => ['required', 'integer', 'exists:sesiones_caja,id'],
-            'cliente_id' => ['required', 'integer', 'exists:clientes,id'],
+            'cliente_id' => ['nullable', 'integer', 'exists:clientes,id'],
             'orden_ids' => ['required', 'array', 'min:1'],
             'orden_ids.*' => ['required', 'integer', 'exists:ordenes,id'],
             'tipo_facturacion' => ['nullable', 'string', 'in:facturar_ahora,no_facturar,acumular'],

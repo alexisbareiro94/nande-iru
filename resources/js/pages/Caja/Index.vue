@@ -325,8 +325,9 @@ const openPaymentModal = (order: Orden) => {
     selectedOrderToPay.value = order;
     initOrderDraftItems(order);
 
+    paymentForm.clearErrors();
     paymentForm.sesion_caja_id = props.sesionActiva?.id || 0;
-    paymentForm.cliente_id = order.cliente_id;
+    paymentForm.cliente_id = order.cliente_id || 0;
     paymentForm.orden_ids = [order.id];
     paymentForm.observaciones = '';
     paymentForm.descuento = null;
@@ -457,7 +458,11 @@ const submitPayment = () => {
         })),
     };
 
-    paymentForm.post('/caja/cobros', {
+    const payloadClienteId = selectedOrderToPay.value?.cliente_id || null;
+    paymentForm.transform(data => ({
+        ...data,
+        cliente_id: payloadClienteId,
+    })).post('/caja/cobros', {
         onSuccess: (pageResp: any) => {
             isPaymentModalOpen.value = false;
             selectedOrderToPay.value = null;
@@ -2249,6 +2254,16 @@ const submitDeleteSaleWithoutTrace = () => {
                         class="w-full rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-1.5 text-xs text-[#1A1A1A] placeholder-[#757575] focus:bg-white focus:border-[#221BE7]"
                     />
 
+                    <!-- Errores de validación -->
+                    <div
+                        v-if="Object.keys(paymentForm.errors).length > 0"
+                        class="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 space-y-1"
+                    >
+                        <p v-for="(errMsg, errKey) in paymentForm.errors" :key="errKey" class="font-medium">
+                            {{ errMsg }}
+                        </p>
+                    </div>
+
                     <!-- Botones de Acción -->
                     <div class="flex items-center justify-end gap-2 pt-2 border-t border-[#E5E5E5]">
                         <button
@@ -3441,6 +3456,16 @@ const submitDeleteSaleWithoutTrace = () => {
                                                 QR
                                             </button>
                                         </div>
+                                    </div>
+
+                                    <!-- Errores de validación Servicio Rápido -->
+                                    <div
+                                        v-if="Object.keys(quickServiceForm.errors).length > 0"
+                                        class="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 space-y-1"
+                                    >
+                                        <p v-for="(errMsg, errKey) in quickServiceForm.errors" :key="errKey" class="font-medium">
+                                            {{ errMsg }}
+                                        </p>
                                     </div>
 
                                     <!-- Botones de Acción -->

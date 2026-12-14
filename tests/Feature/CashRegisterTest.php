@@ -1057,3 +1057,53 @@ test('cashier can charge pending order while applying discount in the same payme
     expect((float) $orden->saldo_pendiente)->toBe(0.0);
     expect($orden->estado_pago)->toBe(EstadoPagoOrden::Pagado);
 });
+
+test('cashier can pay a workshop order with null cliente_id assigning walk-in consumer automatically', function () {
+    $tenant = Tenant::factory()->create();
+    $cajero = User::factory()->create(['tenant_id' => $tenant->id]);
+    $caja = Caja::factory()->create(['tenant_id' => $tenant->id]);
+
+    $sesion = SesionCaja::factory()->create([
+        'tenant_id' => $tenant->id,
+        'caja_id' => $caja->id,
+        'cajero_user_id' => $cajero->id,
+        'monto_apertura_efectivo' => 50000,
+        'saldo_esperado_efectivo' => 50000,
+        'estado' => EstadoSesionCaja::Abierta,
+    ]);
+
+    $orden = Orden::factory()->create([
+        'tenant_id' => $tenant->id,
+        'cliente_id' => null,
+        'total_general' => 80000,
+        'saldo_pendiente' => 80000,
+        'monto_pagado' => 0,
+        'estado_operativo' => EstadoOperativoOrden::FinalizadaTaller,
+        'estado_pago' => EstadoPagoOrden::Pendiente,
+    ]);
+
+    $response = $this->actingAs($cajero)->post(route('caja.payments.store'), [
+        'sesion_caja_id' => $sesion->id,
+        'cliente_id' => null,
+        'orden_ids' => [$orden->id],
+        'metodos_pago' => [
+            [
+                'metodo_pago' => 'transferencia',
+                'monto' => 80000,
+            ],
+        ],
+    ]);
+
+    $response->assertSessionHasNoErrors();
+    $response->assertRedirect(route('caja.index'));
+    $response->assertSessionHas('postCobro');
+
+    $orden->refresh();
+    expect($orden->estado_pago)->toBe(EstadoPagoOrden::Pagado);
+    expect($orden->estado_operativo)->toBe(EstadoOperativoOrden::Completada);
+    expect($orden->cliente_id)->not->toBeNull();
+
+    $cobro = Cobro::where('tenant_id', $tenant->id)->first();
+    expect($cobro)->not->toBeNull();
+    expect((float) $cobro->monto_total_cobrado)->toBe(80000.0);
+});

@@ -26,7 +26,7 @@ class ProcessCashRegisterPaymentAction
      *
      * @param array{
      *     sesion_caja_id: int,
-     *     cliente_id: int,
+     *     cliente_id?: ?int,
      *     orden_ids?: list<int>,
      *     factura_id?: ?int,
      *     metodos_pago: list<array{
@@ -52,10 +52,35 @@ class ProcessCashRegisterPaymentAction
                 throw new DomainException('No hay una sesión de caja abierta válida para procesar el cobro.');
             }
 
-            // 2. Validar y bloquear el cliente
+            // 2. Validar y bloquear el cliente (o asignar Consumidor Final si la orden no tiene cliente)
+            $clienteId = ! empty($data['cliente_id']) ? (int) $data['cliente_id'] : null;
+
+            if ($clienteId === null && ! empty($data['orden_ids'])) {
+                $clienteId = Orden::where('tenant_id', $tenantId)
+                    ->whereIn('id', $data['orden_ids'])
+                    ->whereNotNull('cliente_id')
+                    ->value('cliente_id');
+                $clienteId = $clienteId !== null ? (int) $clienteId : null;
+            }
+
+            if ($clienteId === null) {
+                $consumidorFinal = Cliente::firstOrCreate(
+                    [
+                        'tenant_id' => $tenantId,
+                        'ruc_ci' => '44444401-7',
+                    ],
+                    [
+                        'nombre_razon_social' => 'Consumidor Final / Cliente Ocasional',
+                        'permite_cuenta_corriente' => false,
+                        'limite_credito' => 0,
+                    ]
+                );
+                $clienteId = $consumidorFinal->id;
+            }
+
             /** @var Cliente|null $cliente */
             $cliente = Cliente::where('tenant_id', $tenantId)
-                ->where('id', $data['cliente_id'])
+                ->where('id', $clienteId)
                 ->lockForUpdate()
                 ->first();
 
@@ -234,6 +259,9 @@ class ProcessCashRegisterPaymentAction
                 $orden->monto_pagado = round((float) $orden->monto_pagado + $aImputar, 2);
                 $orden->saldo_pendiente = max(0.0, round($saldo - $aImputar, 2));
                 $orden->estado_pago = $orden->saldo_pendiente <= 0 ? EstadoPagoOrden::Pagado : EstadoPagoOrden::Parcial;
+                if ($orden->cliente_id === null) {
+                    $orden->cliente_id = $cliente->id;
+                }
 
                 // Si estaba finalizada en taller y se completa el pago, pasa a completada
                 if ($orden->estado_operativo === EstadoOperativoOrden::FinalizadaTaller && $orden->saldo_pendiente <= 0) {

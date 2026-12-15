@@ -3,6 +3,7 @@ import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { cancelSale, destroySaleWithoutTrace } from '@/actions/App/Http/Controllers/CajaController';
 import { accumulateToClient } from '@/actions/App/Http/Controllers/FacturacionController';
+import { matchesSearch } from '@/lib/utils';
 import ClientBillingSelector, { type BillingClientOption } from '../../components/Facturacion/ClientBillingSelector.vue';
 import AppIcon from '../../components/ui/AppIcon.vue';
 import Modal from '../../components/ui/Modal.vue';
@@ -85,14 +86,15 @@ const filteredPendingOrders = computed(() => {
     if (!searchPending.value.trim()) {
         return props.ordenesPendientes;
     }
-    const term = searchPending.value.toLowerCase().trim();
-    return props.ordenesPendientes.filter(o => {
-        const nro = o.numero_orden.toLowerCase();
-        const cli = (o.cliente?.nombre_razon_social || '').toLowerCase();
-        const ruc = (o.cliente?.ruc_ci || '').toLowerCase();
-        const pat = (o.vehiculo?.patente || '').toLowerCase();
-        return nro.includes(term) || cli.includes(term) || ruc.includes(term) || pat.includes(term);
-    });
+    return props.ordenesPendientes.filter(o =>
+        matchesSearch(
+            searchPending.value,
+            o.numero_orden,
+            o.cliente?.nombre_razon_social,
+            o.cliente?.ruc_ci,
+            o.vehiculo?.patente,
+        )
+    );
 });
 
 // ==========================================
@@ -693,18 +695,11 @@ const filteredCatalog = computed(() => {
         items = items.filter(it => it.tipo === 'producto');
     }
 
-    const q = catalogSearch.value.trim().toLowerCase();
-    if (!q) {
+    if (!catalogSearch.value.trim()) {
         return items;
     }
 
-    return items.filter(it => {
-        return (
-            it.nombre.toLowerCase().includes(q) ||
-            it.codigo.toLowerCase().includes(q) ||
-            it.subtitulo.toLowerCase().includes(q)
-        );
-    });
+    return items.filter(it => matchesSearch(catalogSearch.value, it.nombre, it.codigo, it.subtitulo));
 });
 
 const getDraftItemQty = (tipo: 'servicio' | 'producto', id: number) => {
@@ -863,14 +858,10 @@ const selectedClient = ref<Cliente | null>(null);
 const isWalkIn = ref(true); // default Consumidor Final
 
 const filteredClientOptions = computed(() => {
-    const q = clientSearchQuery.value.trim().toLowerCase();
-    if (!q) return [];
-    return props.clientes.filter(c => {
-        const nom = (c.nombre_razon_social || '').toLowerCase();
-        const ruc = (c.ruc_ci || '').toLowerCase();
-        const tel = (c.telefono || '').toLowerCase();
-        return nom.includes(q) || ruc.includes(q) || tel.includes(q);
-    }).slice(0, 6);
+    if (!clientSearchQuery.value.trim()) return [];
+    return props.clientes
+        .filter(c => matchesSearch(clientSearchQuery.value, c.nombre_razon_social, c.ruc_ci, c.telefono))
+        .slice(0, 6);
 });
 
 const selectClient = (c: Cliente | null) => {
@@ -951,13 +942,10 @@ const clientVehicles = computed(() => {
 });
 
 const filteredVehicleOptions = computed(() => {
-    const q = vehicleSearchQuery.value.trim().toLowerCase();
-    if (!q) return [];
-    return props.vehiculos.filter(v => {
-        const pat = (v.patente || '').toLowerCase();
-        const mod = (v.modelo || '').toLowerCase();
-        return pat.includes(q) || mod.includes(q);
-    }).slice(0, 5);
+    if (!vehicleSearchQuery.value.trim()) return [];
+    return props.vehiculos
+        .filter(v => matchesSearch(vehicleSearchQuery.value, v.patente, v.modelo))
+        .slice(0, 5);
 });
 
 const selectVehicle = (v: Vehiculo | null) => {
@@ -1091,17 +1079,19 @@ const filteredCobros = computed(() => {
         lista = lista.filter(c => Number(c.sesion_caja_id) === Number(props.sesionActiva!.id));
     }
 
-    const q = searchCobros.value.trim().toLowerCase();
-    if (!q) {
+    if (!searchCobros.value.trim()) {
         return lista;
     }
 
     return lista.filter(c => {
-        const recibo = (c.numero_recibo || '').toLowerCase();
-        const cli = (c.cliente?.nombre_razon_social || '').toLowerCase();
-        const ruc = (c.cliente?.ruc_ci || '').toLowerCase();
-        const ordenes = (c.imputaciones || []).map(i => (i.orden?.numero_orden || '').toLowerCase()).join(' ');
-        return recibo.includes(q) || cli.includes(q) || ruc.includes(q) || ordenes.includes(q);
+        const ordenes = (c.imputaciones || []).map(i => i.orden?.numero_orden || '').join(' ');
+        return matchesSearch(
+            searchCobros.value,
+            c.numero_recibo,
+            c.cliente?.nombre_razon_social,
+            c.cliente?.ruc_ci,
+            ordenes,
+        );
     });
 });
 

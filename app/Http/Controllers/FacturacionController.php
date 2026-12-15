@@ -25,6 +25,7 @@ use App\Models\SesionCaja;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\EndOfMonthInvoicingReminderService;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -51,12 +52,7 @@ class FacturacionController extends Controller
             ->with(['cliente:id,nombre_razon_social,ruc_ci', 'creator:id,name'])
             ->withCount('ordenes')
             ->when($search !== '', function ($q) use ($search): void {
-                $q->where(function ($sub) use ($search): void {
-                    $sub->where('numero_factura', 'like', "%{$search}%")
-                        ->orWhere('timbrado', 'like', "%{$search}%")
-                        ->orWhere('razon_social_impresa', 'ilike', "%{$search}%")
-                        ->orWhere('ruc_ci_impreso', 'like', "%{$search}%");
-                });
+                SearchNormalizer::whereLike($q, ['numero_factura', 'timbrado', 'razon_social_impresa', 'ruc_ci_impreso'], $search);
             })
             ->when($clienteId !== null, fn ($q) => $q->where('cliente_id', $clienteId))
             ->when($estado !== null, fn ($q) => $q->where('estado', $estado))

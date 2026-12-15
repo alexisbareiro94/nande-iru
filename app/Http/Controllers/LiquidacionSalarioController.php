@@ -11,6 +11,7 @@ use App\Http\Requests\Liquidaciones\StoreLiquidacionSalarioRequest;
 use App\Models\Empleado;
 use App\Models\LiquidacionSalario;
 use App\Models\SesionCaja;
+use App\Support\SearchNormalizer;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Http\JsonResponse;
@@ -44,8 +45,7 @@ class LiquidacionSalarioController extends Controller
             ])
             ->when($search !== '', function ($q) use ($search): void {
                 $q->whereHas('empleado', function ($emp) use ($search): void {
-                    $emp->where('nombre_completo', 'ilike', "%{$search}%")
-                        ->orWhere('documento_ci', 'ilike', "%{$search}%");
+                    SearchNormalizer::whereLike($emp, ['nombre_completo', 'documento_ci'], $search);
                 });
             })
             ->when($empleadoId !== null, fn ($q) => $q->where('empleado_id', $empleadoId))

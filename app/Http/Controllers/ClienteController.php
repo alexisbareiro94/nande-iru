@@ -14,6 +14,7 @@ use App\Http\Requests\Clientes\UpdateClienteRequest;
 use App\Models\Cliente;
 use App\Models\Marca;
 use App\Models\User;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -39,12 +40,7 @@ class ClienteController extends Controller
                 'total_general'
             )
             ->when($search !== '', function ($q) use ($search): void {
-                $q->where(function ($sub) use ($search): void {
-                    $sub->where('nombre_razon_social', 'ilike', "%{$search}%")
-                        ->orWhere('ruc_ci', 'ilike', "%{$search}%")
-                        ->orWhere('telefono', 'ilike', "%{$search}%")
-                        ->orWhere('email', 'ilike', "%{$search}%");
-                });
+                SearchNormalizer::whereLike($q, ['nombre_razon_social', 'ruc_ci', 'telefono', 'email'], $search);
             })
             ->when($soloCuentaCorriente !== null, fn ($q) => $q->where('permite_cuenta_corriente', $soloCuentaCorriente))
             ->when($conSaldo, fn ($q) => $q->where('saldo_pendiente_cache', '>', 0))

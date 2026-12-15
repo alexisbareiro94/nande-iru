@@ -32,6 +32,7 @@ use App\Models\OrdenItem;
 use App\Models\Producto;
 use App\Models\User;
 use App\Models\Vehiculo;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -56,14 +57,12 @@ class WorkOrderController extends Controller
             ])
             ->when($search !== '', function ($q) use ($search): void {
                 $q->where(function ($sub) use ($search): void {
-                    $sub->where('numero_orden', 'ilike', "%{$search}%")
-                        ->orWhereHas('cliente', function ($c) use ($search): void {
-                            $c->where('nombre_razon_social', 'ilike', "%{$search}%")
-                                ->orWhere('ruc_ci', 'ilike', "%{$search}%");
-                        })
+                    SearchNormalizer::whereLike($sub, 'numero_orden', $search);
+                    $sub->orWhereHas('cliente', function ($c) use ($search): void {
+                        SearchNormalizer::whereLike($c, ['nombre_razon_social', 'ruc_ci'], $search);
+                    })
                         ->orWhereHas('vehiculo', function ($v) use ($search): void {
-                            $v->where('patente', 'ilike', "%{$search}%")
-                                ->orWhere('modelo', 'ilike', "%{$search}%");
+                            SearchNormalizer::whereLike($v, ['patente', 'modelo'], $search);
                         });
                 });
             })

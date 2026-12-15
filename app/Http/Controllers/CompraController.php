@@ -10,6 +10,7 @@ use App\Models\Compra;
 use App\Models\Producto;
 use App\Models\Proveedor;
 use App\Models\User;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -31,11 +32,10 @@ class CompraController extends Controller
             ->withCount('items')
             ->when($search !== '', function ($q) use ($search): void {
                 $q->where(function ($sub) use ($search): void {
-                    $sub->where('nro_factura_compra', 'ilike', "%{$search}%")
-                        ->orWhereHas('proveedor', function ($pQuery) use ($search): void {
-                            $pQuery->where('razon_social', 'ilike', "%{$search}%")
-                                ->orWhere('ruc', 'ilike', "%{$search}%");
-                        });
+                    SearchNormalizer::whereLike($sub, 'nro_factura_compra', $search);
+                    $sub->orWhereHas('proveedor', function ($pQuery) use ($search): void {
+                        SearchNormalizer::whereLike($pQuery, ['razon_social', 'ruc'], $search);
+                    });
                 });
             })
             ->when($proveedorId !== null, fn ($q) => $q->where('proveedor_id', $proveedorId))

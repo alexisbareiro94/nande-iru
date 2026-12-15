@@ -6,6 +6,7 @@ import {
     consolidate as consolidateInvoiceRoute,
     removeAccumulation,
 } from '@/actions/App/Http/Controllers/FacturacionController';
+import { matchesSearch } from '@/lib/utils';
 import ClientBillingSelector, { type BillingClientOption } from '../../components/Facturacion/ClientBillingSelector.vue';
 import AppIcon from '../../components/ui/AppIcon.vue';
 import Modal from '../../components/ui/Modal.vue';
@@ -115,33 +116,38 @@ const onClientCreatedInFacturacion = (cliente: BillingClientOption) => {
 // --- Filtros de Acumuladas y Sin Acumular ---
 const searchAcumuladas = ref('');
 const filteredGruposAcumulados = computed(() => {
-    const q = searchAcumuladas.value.trim().toLowerCase();
-    if (!q) return props.gruposAcumulados || [];
+    if (!searchAcumuladas.value.trim()) return props.gruposAcumulados || [];
     return (props.gruposAcumulados || []).filter((grupo) => {
-        const nombre = (grupo.cliente?.nombre_razon_social || '').toLowerCase();
-        const ruc = (grupo.cliente?.ruc_ci || '').toLowerCase();
-        const matchesOrder = grupo.ordenes.some(
-            (o) =>
-                o.numero_orden.toLowerCase().includes(q) ||
-                (o.cliente?.nombre_razon_social || '').toLowerCase().includes(q) ||
-                (o.vehiculo?.patente || '').toLowerCase().includes(q),
+        const matchesCliente = matchesSearch(
+            searchAcumuladas.value,
+            grupo.cliente?.nombre_razon_social,
+            grupo.cliente?.ruc_ci,
         );
-        return nombre.includes(q) || ruc.includes(q) || matchesOrder;
+        const matchesOrder = grupo.ordenes.some((o) =>
+            matchesSearch(
+                searchAcumuladas.value,
+                o.numero_orden,
+                o.cliente?.nombre_razon_social,
+                o.vehiculo?.patente,
+            ),
+        );
+        return matchesCliente || matchesOrder;
     });
 });
 
 const searchSinAcumular = ref('');
 const filteredOrdenesSinAcumular = computed(() => {
-    const q = searchSinAcumular.value.trim().toLowerCase();
-    if (!q) return props.ordenesSinAcumular || [];
-    return (props.ordenesSinAcumular || []).filter((ord) => {
-        const num = ord.numero_orden.toLowerCase();
-        const cli = (ord.cliente?.nombre_razon_social || '').toLowerCase();
-        const ruc = (ord.cliente?.ruc_ci || '').toLowerCase();
-        const pat = (ord.vehiculo?.patente || '').toLowerCase();
-        const rec = (ord.imputaciones?.[0]?.cobro?.numero_recibo || '').toLowerCase();
-        return num.includes(q) || cli.includes(q) || ruc.includes(q) || pat.includes(q) || rec.includes(q);
-    });
+    if (!searchSinAcumular.value.trim()) return props.ordenesSinAcumular || [];
+    return (props.ordenesSinAcumular || []).filter((ord) =>
+        matchesSearch(
+            searchSinAcumular.value,
+            ord.numero_orden,
+            ord.cliente?.nombre_razon_social,
+            ord.cliente?.ruc_ci,
+            ord.vehiculo?.patente,
+            ord.imputaciones?.[0]?.cobro?.numero_recibo,
+        ),
+    );
 });
 
 // --- Selección múltiple en Ventas/Órdenes sin acumular ---
@@ -276,11 +282,9 @@ const consolidateForm = useForm({
 // Buscador de cliente en el modal
 const modalClientSearch = ref('');
 const filteredModalClients = computed(() => {
-    const q = modalClientSearch.value.trim().toLowerCase();
-    if (!q) return props.clientes;
+    if (!modalClientSearch.value.trim()) return props.clientes;
     return props.clientes.filter(c =>
-        c.nombre_razon_social.toLowerCase().includes(q) ||
-        (c.ruc_ci || '').includes(q)
+        matchesSearch(modalClientSearch.value, c.nombre_razon_social, c.ruc_ci)
     );
 });
 

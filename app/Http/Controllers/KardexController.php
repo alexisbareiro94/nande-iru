@@ -8,6 +8,7 @@ use App\Http\Requests\Inventario\AdjustStockRequest;
 use App\Models\MovimientoStock;
 use App\Models\Producto;
 use App\Models\User;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -28,12 +29,10 @@ class KardexController extends Controller
             ->with(['producto', 'creator'])
             ->when($search !== '', function ($q) use ($search): void {
                 $q->where(function ($sub) use ($search): void {
-                    $sub->where('motivo', 'ilike', "%{$search}%")
-                        ->orWhereHas('producto', function ($pQuery) use ($search): void {
-                            $pQuery->where('nombre', 'ilike', "%{$search}%")
-                                ->orWhere('codigo_sku', 'ilike', "%{$search}%")
-                                ->orWhere('medida_cubierta', 'ilike', "%{$search}%");
-                        });
+                    SearchNormalizer::whereLike($sub, 'motivo', $search);
+                    $sub->orWhereHas('producto', function ($pQuery) use ($search): void {
+                        SearchNormalizer::whereLike($pQuery, ['nombre', 'codigo_sku', 'medida_cubierta'], $search);
+                    });
                 });
             })
             ->when($productoId !== null, fn ($q) => $q->where('producto_id', $productoId))

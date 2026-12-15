@@ -11,6 +11,7 @@ use App\Models\PagoProveedor;
 use App\Models\Proveedor;
 use App\Models\SesionCaja;
 use App\Models\User;
+use App\Support\SearchNormalizer;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
@@ -34,11 +35,7 @@ class CuentaPagarController extends Controller
 
         $query = Proveedor::where('tenant_id', $tenantId)
             ->when($search !== '', function ($q) use ($search): void {
-                $q->where(function ($sub) use ($search): void {
-                    $sub->where('razon_social', 'ilike', "%{$search}%")
-                        ->orWhere('ruc', 'ilike', "%{$search}%")
-                        ->orWhere('telefono', 'ilike', "%{$search}%");
-                });
+                SearchNormalizer::whereLike($q, ['razon_social', 'ruc', 'telefono'], $search);
             })
             ->when($soloConSaldo, fn ($q) => $q->where('saldo_pendiente_cache', '>', 0))
             ->when($soloVencidas, function ($q) use ($today): void {

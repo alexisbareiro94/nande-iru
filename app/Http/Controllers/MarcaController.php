@@ -10,6 +10,7 @@ use App\Http\Requests\Catalogos\StoreMarcaRequest;
 use App\Http\Requests\Catalogos\UpdateMarcaRequest;
 use App\Models\Marca;
 use App\Models\User;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -26,7 +27,7 @@ class MarcaController extends Controller
         $query = Marca::query()
             ->withCount(['productos', 'vehiculos'])
             ->when($search !== '', function ($q) use ($search): void {
-                $q->where('nombre', 'ilike', "%{$search}%");
+                SearchNormalizer::whereLike($q, 'nombre', $search);
             })
             ->when($tipo !== null, fn ($q) => $q->where('tipo', $tipo))
             ->orderBy('nombre');

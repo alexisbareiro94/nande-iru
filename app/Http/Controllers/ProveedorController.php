@@ -9,6 +9,7 @@ use App\Http\Requests\Catalogos\StoreProveedorRequest;
 use App\Http\Requests\Catalogos\UpdateProveedorRequest;
 use App\Models\Proveedor;
 use App\Models\User;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -25,12 +26,7 @@ class ProveedorController extends Controller
             ->with('contactos')
             ->withCount(['compras', 'productos'])
             ->when($search !== '', function ($q) use ($search): void {
-                $q->where(function ($sub) use ($search): void {
-                    $sub->where('razon_social', 'ilike', "%{$search}%")
-                        ->orWhere('ruc', 'ilike', "%{$search}%")
-                        ->orWhere('telefono', 'ilike', "%{$search}%")
-                        ->orWhere('email', 'ilike', "%{$search}%");
-                });
+                SearchNormalizer::whereLike($q, ['razon_social', 'ruc', 'telefono', 'email'], $search);
             })
             ->orderBy('razon_social');
 

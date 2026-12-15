@@ -2,6 +2,7 @@
 import { useHttp } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import { quickStoreClient } from '@/actions/App/Http/Controllers/FacturacionController';
+import { matchesSearch } from '@/lib/utils';
 import AppIcon from '../ui/AppIcon.vue';
 
 export interface BillingClientOption {
@@ -71,18 +72,12 @@ const selectedClient = computed<BillingClientOption | null>(() => {
 });
 
 const filteredClients = computed<BillingClientOption[]>(() => {
-    const q = searchQuery.value.trim().toLowerCase();
     const list = allClients.value;
-    if (!q) {
+    if (!searchQuery.value.trim()) {
         return list.slice(0, 40);
     }
     return list
-        .filter(
-            (c) =>
-                c.nombre_razon_social.toLowerCase().includes(q) ||
-                (c.ruc_ci || '').toLowerCase().includes(q) ||
-                (c.telefono || '').toLowerCase().includes(q),
-        )
+        .filter((c) => matchesSearch(searchQuery.value, c.nombre_razon_social, c.ruc_ci, c.telefono))
         .slice(0, 40);
 });
 

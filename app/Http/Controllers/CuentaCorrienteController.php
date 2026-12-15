@@ -11,6 +11,7 @@ use App\Models\Factura;
 use App\Models\Orden;
 use App\Models\SesionCaja;
 use App\Models\User;
+use App\Support\SearchNormalizer;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -30,11 +31,7 @@ class CuentaCorrienteController extends Controller
         $clientesQuery = Cliente::where('tenant_id', $tenantId)
             ->where('permite_cuenta_corriente', true)
             ->when($search !== '', function ($q) use ($search): void {
-                $q->where(function ($sub) use ($search): void {
-                    $sub->where('nombre_razon_social', 'ilike', "%{$search}%")
-                        ->orWhere('ruc_ci', 'like', "%{$search}%")
-                        ->orWhere('telefono', 'like', "%{$search}%");
-                });
+                SearchNormalizer::whereLike($q, ['nombre_razon_social', 'ruc_ci', 'telefono'], $search);
             })
             ->when($soloConSaldo, fn ($q) => $q->where('saldo_pendiente_cache', '>', 0))
             ->when($tipoCliente !== null, fn ($q) => $q->where('tipo_cliente', $tipoCliente))

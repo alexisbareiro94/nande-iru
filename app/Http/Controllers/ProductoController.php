@@ -15,6 +15,7 @@ use App\Models\Marca;
 use App\Models\Producto;
 use App\Models\Proveedor;
 use App\Models\User;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -34,11 +35,7 @@ class ProductoController extends Controller
         $query = Producto::query()
             ->with(['categoria', 'marca', 'proveedorHabitual'])
             ->when($search !== '', function ($q) use ($search): void {
-                $q->where(function ($sub) use ($search): void {
-                    $sub->where('nombre', 'ilike', "%{$search}%")
-                        ->orWhere('codigo_sku', 'ilike', "%{$search}%")
-                        ->orWhere('medida_cubierta', 'ilike', "%{$search}%");
-                });
+                SearchNormalizer::whereLike($q, ['nombre', 'codigo_sku', 'medida_cubierta'], $search);
             })
             ->when($categoriaId !== null, fn ($q) => $q->where('categoria_id', $categoriaId))
             ->when($marcaId !== null, fn ($q) => $q->where('marca_id', $marcaId))

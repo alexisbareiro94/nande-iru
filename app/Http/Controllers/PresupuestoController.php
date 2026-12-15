@@ -17,6 +17,7 @@ use App\Models\Presupuesto;
 use App\Models\Producto;
 use App\Models\User;
 use App\Models\Vehiculo;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -39,16 +40,12 @@ class PresupuestoController extends Controller
             ])
             ->when($search !== '', function ($q) use ($search): void {
                 $q->where(function ($sub) use ($search): void {
-                    $sub->where('numero_presupuesto', 'ilike', "%{$search}%")
-                        ->orWhere('nombre_cliente', 'ilike', "%{$search}%")
-                        ->orWhere('vehiculo_info', 'ilike', "%{$search}%")
-                        ->orWhereHas('cliente', function ($c) use ($search): void {
-                            $c->where('nombre_razon_social', 'ilike', "%{$search}%")
-                                ->orWhere('ruc_ci', 'ilike', "%{$search}%");
-                        })
+                    SearchNormalizer::whereLike($sub, ['numero_presupuesto', 'nombre_cliente', 'vehiculo_info'], $search);
+                    $sub->orWhereHas('cliente', function ($c) use ($search): void {
+                        SearchNormalizer::whereLike($c, ['nombre_razon_social', 'ruc_ci'], $search);
+                    })
                         ->orWhereHas('vehiculo', function ($v) use ($search): void {
-                            $v->where('patente', 'ilike', "%{$search}%")
-                                ->orWhere('modelo', 'ilike', "%{$search}%");
+                            SearchNormalizer::whereLike($v, ['patente', 'modelo'], $search);
                         });
                 });
             })

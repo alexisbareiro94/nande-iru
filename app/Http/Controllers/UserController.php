@@ -10,6 +10,7 @@ use App\Http\Requests\Usuarios\StoreUserRequest;
 use App\Http\Requests\Usuarios\UpdateUserRequest;
 use App\Models\Empleado;
 use App\Models\User;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,11 +28,7 @@ class UserController extends Controller
         $query = User::query()
             ->with(['empleado:id,user_id,nombre_completo,cargo,telefono'])
             ->when($search !== '', function ($q) use ($search): void {
-                $q->where(function ($sub) use ($search): void {
-                    $sub->where('name', 'ilike', "%{$search}%")
-                        ->orWhere('username', 'ilike', "%{$search}%")
-                        ->orWhere('email', 'ilike', "%{$search}%");
-                });
+                SearchNormalizer::whereLike($q, ['name', 'username', 'email'], $search);
             })
             ->when($rol !== null, fn ($q) => $q->where('rol', $rol))
             ->when($activo !== null, fn ($q) => $q->where('activo', $activo))

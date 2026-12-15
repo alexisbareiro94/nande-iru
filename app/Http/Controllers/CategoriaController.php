@@ -10,6 +10,7 @@ use App\Http\Requests\Catalogos\StoreCategoriaRequest;
 use App\Http\Requests\Catalogos\UpdateCategoriaRequest;
 use App\Models\Categoria;
 use App\Models\User;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -26,7 +27,7 @@ class CategoriaController extends Controller
         $query = Categoria::query()
             ->withCount(['productos', 'servicios'])
             ->when($search !== '', function ($q) use ($search): void {
-                $q->where('nombre', 'ilike', "%{$search}%");
+                SearchNormalizer::whereLike($q, 'nombre', $search);
             })
             ->when($tipo !== '', function ($q) use ($tipo): void {
                 $q->where('tipo', $tipo);

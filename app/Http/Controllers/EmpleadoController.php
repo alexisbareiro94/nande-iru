@@ -12,6 +12,7 @@ use App\Http\Requests\Empleados\StoreEmpleadoRequest;
 use App\Http\Requests\Empleados\UpdateEmpleadoRequest;
 use App\Models\Empleado;
 use App\Models\User;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -31,11 +32,7 @@ class EmpleadoController extends Controller
             ->with('user')
             ->withCount(['ordenesTrabajo', 'serviciosEjecutados'])
             ->when($search !== '', function ($q) use ($search): void {
-                $q->where(function ($sub) use ($search): void {
-                    $sub->where('nombre_completo', 'ilike', "%{$search}%")
-                        ->orWhere('documento_ci', 'ilike', "%{$search}%")
-                        ->orWhere('telefono', 'ilike', "%{$search}%");
-                });
+                SearchNormalizer::whereLike($q, ['nombre_completo', 'documento_ci', 'telefono'], $search);
             })
             ->when($cargo !== null, fn ($q) => $q->where('cargo', $cargo))
             ->when($modalidadPago !== null, fn ($q) => $q->where('modalidad_pago', $modalidadPago))

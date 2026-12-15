@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Auditoria;
 use App\Models\User;
+use App\Support\SearchNormalizer;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -58,13 +59,10 @@ class AuditoriaController extends Controller
 
         if ($search !== '') {
             $query->where(function ($sub) use ($search): void {
-                $sub->where('ip_address', 'ilike', "%{$search}%")
-                    ->orWhere('auditable_id', 'like', "%{$search}%")
-                    ->orWhere('user_agent', 'ilike', "%{$search}%")
-                    ->orWhereHas('user', function ($u) use ($search): void {
-                        $u->where('name', 'ilike', "%{$search}%")
-                            ->orWhere('email', 'ilike', "%{$search}%");
-                    });
+                SearchNormalizer::whereLike($sub, ['ip_address', 'auditable_id', 'user_agent'], $search);
+                $sub->orWhereHas('user', function ($u) use ($search): void {
+                    SearchNormalizer::whereLike($u, ['name', 'email'], $search);
+                });
             });
         }
 

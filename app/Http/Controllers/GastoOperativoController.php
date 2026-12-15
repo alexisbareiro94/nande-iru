@@ -13,6 +13,7 @@ use App\Models\CategoriaGasto;
 use App\Models\GastoOperativo;
 use App\Models\Proveedor;
 use App\Models\SesionCaja;
+use App\Support\SearchNormalizer;
 use Carbon\Carbon;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
@@ -47,9 +48,10 @@ class GastoOperativoController extends Controller
             ])
             ->when($search !== '', function ($q) use ($search): void {
                 $q->where(function ($sub) use ($search): void {
-                    $sub->where('descripcion', 'ilike', "%{$search}%")
-                        ->orWhere('nro_comprobante', 'ilike', "%{$search}%")
-                        ->orWhereHas('proveedor', fn ($p) => $p->where('razon_social', 'ilike', "%{$search}%"));
+                    SearchNormalizer::whereLike($sub, ['descripcion', 'nro_comprobante'], $search);
+                    $sub->orWhereHas('proveedor', function ($p) use ($search): void {
+                        SearchNormalizer::whereLike($p, 'razon_social', $search);
+                    });
                 });
             })
             ->when($categoriaId !== null, fn ($q) => $q->where('categoria_gasto_id', $categoriaId))

@@ -14,6 +14,7 @@ use App\Models\Cliente;
 use App\Models\Marca;
 use App\Models\User;
 use App\Models\Vehiculo;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -33,17 +34,12 @@ class VehiculoController extends Controller
             ->withCount('ordenesTrabajo')
             ->when($search !== '', function ($q) use ($search): void {
                 $q->where(function ($sub) use ($search): void {
-                    $sub->where('patente', 'ilike', "%{$search}%")
-                        ->orWhere('modelo', 'ilike', "%{$search}%")
-                        ->orWhere('mecanico_nombre', 'ilike', "%{$search}%")
-                        ->orWhere('medida_cubierta_habitual', 'ilike', "%{$search}%")
-                        ->orWhereHas('cliente', function ($clienteQuery) use ($search): void {
-                            $clienteQuery->where('nombre_razon_social', 'ilike', "%{$search}%")
-                                ->orWhere('ruc_ci', 'ilike', "%{$search}%");
-                        })
+                    SearchNormalizer::whereLike($sub, ['patente', 'modelo', 'mecanico_nombre', 'medida_cubierta_habitual'], $search);
+                    $sub->orWhereHas('cliente', function ($clienteQuery) use ($search): void {
+                        SearchNormalizer::whereLike($clienteQuery, ['nombre_razon_social', 'ruc_ci'], $search);
+                    })
                         ->orWhereHas('mecanico', function ($mecanicoQuery) use ($search): void {
-                            $mecanicoQuery->where('nombre_razon_social', 'ilike', "%{$search}%")
-                                ->orWhere('ruc_ci', 'ilike', "%{$search}%");
+                            SearchNormalizer::whereLike($mecanicoQuery, ['nombre_razon_social', 'ruc_ci'], $search);
                         });
                 });
             })

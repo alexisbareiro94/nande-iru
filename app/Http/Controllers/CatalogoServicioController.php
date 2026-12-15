@@ -12,6 +12,7 @@ use App\Http\Requests\Inventario\UpdateCatalogoServicioRequest;
 use App\Models\CatalogoServicio;
 use App\Models\Categoria;
 use App\Models\User;
+use App\Support\SearchNormalizer;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -30,11 +31,7 @@ class CatalogoServicioController extends Controller
         $query = CatalogoServicio::query()
             ->with('categoria')
             ->when($search !== '', function ($q) use ($search): void {
-                $q->where(function ($sub) use ($search): void {
-                    $sub->where('nombre', 'ilike', "%{$search}%")
-                        ->orWhere('codigo', 'ilike', "%{$search}%")
-                        ->orWhere('descripcion', 'ilike', "%{$search}%");
-                });
+                SearchNormalizer::whereLike($q, ['nombre', 'codigo', 'descripcion'], $search);
             })
             ->when($categoriaId !== null, fn ($q) => $q->where('categoria_id', $categoriaId))
             ->when($soloActivos, fn ($q) => $q->where('activo', true))

@@ -2,6 +2,7 @@
 import { useHttp } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import { analyze, bulkUpdate } from '../../../actions/App/Http/Controllers/PrecioController';
+import { normalizeSearchText } from '@/lib/utils';
 import QuickCreateProductoModal, {
     type QuickCreatedProductoPayload,
 } from '../../../components/Inventario/QuickCreateProductoModal.vue';
@@ -249,7 +250,7 @@ const clearAll = () => {
     analyzeHttp.clearErrors();
 };
 
-const normalizedSearch = computed(() => searchQuery.value.trim().toLowerCase());
+const normalizedSearch = computed(() => normalizeSearchText(searchQuery.value));
 const compactSearch = computed(() => normalizedSearch.value.replace(/\s+/g, ''));
 
 const matchesSearchText = (candidates: Array<string | null | undefined>): boolean => {
@@ -261,8 +262,8 @@ const matchesSearchText = (candidates: Array<string | null | undefined>): boolea
         if (!field) {
             return false;
         }
-        const lower = field.toLowerCase();
-        return lower.includes(normalizedSearch.value) || lower.replace(/\s+/g, '').includes(compactSearch.value);
+        const normalized = normalizeSearchText(field);
+        return normalized.includes(normalizedSearch.value) || normalized.replace(/\s+/g, '').includes(compactSearch.value);
     });
 };
 

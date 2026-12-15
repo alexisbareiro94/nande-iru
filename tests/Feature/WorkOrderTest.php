@@ -838,6 +838,37 @@ test('quick registration can link an external mechanic and enforces tenant isola
     $crossTenantResponse->assertJsonValidationErrors(['mecanico_id']);
 });
 
+test('quick registration allows creating a vehicle without client and without mechanic', function () {
+    $tenant = Tenant::factory()->create();
+    $user = User::factory()->create(['tenant_id' => $tenant->id, 'rol' => RolUsuario::JefeTaller]);
+
+    $response = $this->actingAs($user)->postJson(route('taller.registro-rapido'), [
+        'patente' => 'SIN 001',
+        'modelo' => 'Hilux 4x4',
+    ]);
+
+    $response->assertCreated();
+    $response->assertJson([
+        'success' => true,
+        'cliente' => null,
+        'vehiculo' => [
+            'patente' => 'SIN001',
+            'modelo' => 'Hilux 4x4',
+            'cliente_id' => null,
+            'mecanico_id' => null,
+        ],
+    ]);
+
+    $this->assertDatabaseHas('vehiculos', [
+        'tenant_id' => $tenant->id,
+        'patente' => 'SIN001',
+        'modelo' => 'Hilux 4x4',
+        'cliente_id' => null,
+        'mecanico_id' => null,
+    ]);
+    expect(Cliente::where('tenant_id', $tenant->id)->count())->toBe(0);
+});
+
 test('user can register a work order with reception checklist and vehicle inspection report', function () {
     $tenant = Tenant::factory()->create();
     $user = User::factory()->create(['tenant_id' => $tenant->id, 'rol' => RolUsuario::Admin]);

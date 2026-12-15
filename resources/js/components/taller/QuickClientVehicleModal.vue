@@ -23,7 +23,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
     (e: 'close'): void;
-    (e: 'created', data: { cliente: Cliente; vehiculo: Vehiculo }): void;
+    (e: 'created', data: { cliente: Cliente | null; vehiculo: Vehiculo }): void;
 }>();
 
 const clienteModo = ref<'nuevo' | 'existente'>('nuevo');
@@ -85,7 +85,7 @@ const submit = () => {
 
     const payload = {
         cliente_id: clienteModo.value === 'existente' && http.cliente_id ? Number(http.cliente_id) : null,
-        nombre_razon_social: clienteModo.value === 'nuevo' ? http.nombre_razon_social.trim() : null,
+        nombre_razon_social: clienteModo.value === 'nuevo' && http.nombre_razon_social ? http.nombre_razon_social.trim() : null,
         ruc_ci: clienteModo.value === 'nuevo' && http.ruc_ci ? http.ruc_ci.trim() : null,
         telefono: http.telefono ? http.telefono.trim() : null,
         patente: http.patente.trim().toUpperCase(),
@@ -105,10 +105,10 @@ const submit = () => {
 
     http.transform(() => payload).post(quickRegisterClientVehicle.url(), {
         onSuccess: (responseData: unknown) => {
-            const data = responseData as { cliente?: Cliente; vehiculo?: Vehiculo; message?: string };
-            if (data?.cliente && data?.vehiculo) {
+            const data = responseData as { cliente?: Cliente | null; vehiculo?: Vehiculo; message?: string };
+            if (data?.vehiculo) {
                 emit('created', {
-                    cliente: data.cliente,
+                    cliente: data.cliente ?? null,
                     vehiculo: data.vehiculo,
                 });
                 handleClose();
@@ -164,7 +164,7 @@ const submit = () => {
                     <div class="space-y-3">
                         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                             <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider">
-                                1. Cliente Propietario / Dueño *
+                                1. Cliente Propietario / Dueño <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
                             </label>
 
                             <!-- Segmented Mode Toggle -->
@@ -195,7 +195,7 @@ const submit = () => {
                                 class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
                                 :class="{ 'border-red-500': http.errors.cliente_id }"
                             >
-                                <option value="">Seleccione el cliente propietario...</option>
+                                <option value="">-- Sin cliente asignado (Opcional) --</option>
                                 <option
                                     v-for="c in clientes"
                                     :key="c.id"
@@ -216,7 +216,7 @@ const submit = () => {
                         <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                             <div class="sm:col-span-2">
                                 <label class="block text-xs font-semibold text-[#757575] uppercase tracking-wider mb-1">
-                                    Nombre Completo o Razón Social *
+                                    Nombre Completo o Razón Social <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
                                 </label>
                                 <input
                                     v-model="http.nombre_razon_social"
@@ -268,7 +268,7 @@ const submit = () => {
                     <div class="border-t border-[#E5E5E5] pt-3 space-y-3">
                         <div>
                             <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider mb-1">
-                                2. Mecánico o Taller Externo
+                                2. Mecánico o Taller Externo <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
                             </label>
                             <select
                                 v-model="http.mecanico_id"

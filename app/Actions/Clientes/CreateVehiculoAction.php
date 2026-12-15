@@ -9,7 +9,7 @@ class CreateVehiculoAction
 {
     /**
      * @param array{
-     *     cliente_id: int,
+     *     cliente_id?: ?int,
      *     mecanico_id?: ?int,
      *     mecanico_nombre?: ?string,
      *     mecanico_telefono?: ?string,
@@ -28,7 +28,7 @@ class CreateVehiculoAction
         return DB::transaction(function () use ($tenantId, $data): Vehiculo {
             return Vehiculo::create([
                 'tenant_id' => $tenantId,
-                'cliente_id' => $data['cliente_id'],
+                'cliente_id' => $data['cliente_id'] ?? null,
                 'mecanico_id' => $data['mecanico_id'] ?? null,
                 'mecanico_nombre' => ! empty($data['mecanico_nombre']) ? trim($data['mecanico_nombre']) : null,
                 'mecanico_telefono' => ! empty($data['mecanico_telefono']) ? trim($data['mecanico_telefono']) : null,

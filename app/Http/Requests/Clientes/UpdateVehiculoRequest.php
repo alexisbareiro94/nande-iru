@@ -34,7 +34,7 @@ class UpdateVehiculoRequest extends FormRequest
 
         return [
             'cliente_id' => [
-                'required',
+                'nullable',
                 'integer',
                 Rule::exists('clientes', 'id')->where('tenant_id', $tenantId),
             ],

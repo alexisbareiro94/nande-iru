@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\EstadoOperativoOrden;
+use App\Enums\RolUsuario;
 use App\Enums\TipoCliente;
 use App\Enums\TipoMarca;
 use App\Models\ArchivoAdjunto;
@@ -655,4 +656,32 @@ test('vehiculos.show calculates monthly usage rate and estimates odometer with m
             ->where('mantenimiento_preventivo.km_mensual_estimado', fn ($val) => $val >= 1800 && $val <= 2200)
             ->where('mantenimiento_preventivo.proximo_km', 52000) // 42.000 + 10.000
         );
+});
+
+test('user can create and update a vehicle without assigning a client or mechanic', function () {
+    $tenant = Tenant::factory()->create();
+    $user = User::factory()->create(['tenant_id' => $tenant->id, 'rol' => RolUsuario::Admin]);
+
+    $this->actingAs($user)->post(route('vehiculos.store'), [
+        'cliente_id' => null,
+        'mecanico_id' => null,
+        'patente' => 'LIB 123',
+        'modelo' => 'Corolla',
+    ])->assertSessionHasNoErrors();
+
+    $vehiculo = Vehiculo::where('tenant_id', $tenant->id)->where('patente', 'LIB123')->firstOrFail();
+    expect($vehiculo->cliente_id)->toBeNull();
+    expect($vehiculo->mecanico_id)->toBeNull();
+
+    $this->actingAs($user)->put(route('vehiculos.update', $vehiculo), [
+        'cliente_id' => null,
+        'mecanico_id' => null,
+        'patente' => 'LIB 123',
+        'modelo' => 'Corolla Cross',
+    ])->assertSessionHasNoErrors();
+
+    $vehiculo->refresh();
+    expect($vehiculo->modelo)->toBe('Corolla Cross');
+    expect($vehiculo->cliente_id)->toBeNull();
+    expect($vehiculo->mecanico_id)->toBeNull();
 });

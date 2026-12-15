@@ -27,18 +27,19 @@ class QuickRegisterClientAndVehicleAction
      *     medida_cubierta_habitual?: ?string,
      *     observaciones?: ?string
      * } $data
-     * @return array{cliente: Cliente, vehiculo: Vehiculo}
+     * @return array{cliente: ?Cliente, vehiculo: Vehiculo}
      */
     public function execute(int $tenantId, array $data): array
     {
         return DB::transaction(function () use ($tenantId, $data): array {
-            // 1. Resolver o registrar Cliente
+            // 1. Resolver o registrar Cliente (opcional)
+            $cliente = null;
+
             if (! empty($data['cliente_id'])) {
                 /** @var Cliente $cliente */
                 $cliente = Cliente::where('tenant_id', $tenantId)->findOrFail((int) $data['cliente_id']);
-            } else {
+            } elseif (! empty($data['nombre_razon_social'])) {
                 $rucCi = ! empty($data['ruc_ci']) ? trim((string) $data['ruc_ci']) : null;
-                $cliente = null;
 
                 if ($rucCi !== null) {
                     $cliente = Cliente::where('tenant_id', $tenantId)->where('ruc_ci', $rucCi)->first();
@@ -59,16 +60,16 @@ class QuickRegisterClientAndVehicleAction
                 }
             }
 
-            if (! empty($data['telefono']) && empty($cliente->telefono)) {
+            if ($cliente !== null && ! empty($data['telefono']) && empty($cliente->telefono)) {
                 $cliente->update(['telefono' => trim((string) $data['telefono'])]);
             }
 
-            // 2. Registrar Vehículo vinculado al cliente
+            // 2. Registrar Vehículo (vinculado al cliente si fue informado)
             $patente = Vehiculo::normalizarPatente((string) $data['patente']);
 
             $vehiculo = Vehiculo::create([
                 'tenant_id' => $tenantId,
-                'cliente_id' => $cliente->id,
+                'cliente_id' => $cliente?->id,
                 'mecanico_id' => ! empty($data['mecanico_id']) ? (int) $data['mecanico_id'] : null,
                 'mecanico_nombre' => ! empty($data['mecanico_nombre']) ? trim((string) $data['mecanico_nombre']) : null,
                 'mecanico_telefono' => ! empty($data['mecanico_telefono']) ? trim((string) $data['mecanico_telefono']) : null,

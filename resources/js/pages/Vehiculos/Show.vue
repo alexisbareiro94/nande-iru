@@ -59,7 +59,7 @@ const filteredPhotos = computed(() => {
 // Edit Vehicle Modal & Form State
 const isEditModalOpen = ref(false);
 const editForm = useForm({
-    cliente_id: props.vehiculo.cliente_id,
+    cliente_id: (props.vehiculo.cliente_id || '') as number | string,
     mecanico_id: (props.vehiculo.mecanico_id || '') as number | string,
     mecanico_nombre: props.vehiculo.mecanico_nombre || '',
     mecanico_telefono: props.vehiculo.mecanico_telefono || '',
@@ -75,7 +75,7 @@ const editForm = useForm({
 
 const openEditModal = () => {
     editForm.clearErrors();
-    editForm.cliente_id = props.vehiculo.cliente_id;
+    editForm.cliente_id = props.vehiculo.cliente_id || '';
     editForm.mecanico_id = props.vehiculo.mecanico_id || '';
     editForm.mecanico_nombre = props.vehiculo.mecanico_nombre || '';
     editForm.mecanico_telefono = props.vehiculo.mecanico_telefono || '';
@@ -186,7 +186,7 @@ const liveWhatsAppUrl = computed(() => {
 
                     <!-- New Work Order Button -->
                     <Link
-                        :href="`/taller/crear?vehiculo_id=${vehiculo.id}&cliente_id=${vehiculo.cliente_id}`"
+                        :href="vehiculo.cliente_id ? `/taller/crear?vehiculo_id=${vehiculo.id}&cliente_id=${vehiculo.cliente_id}` : `/taller/crear?vehiculo_id=${vehiculo.id}`"
                         class="inline-flex items-center gap-2 rounded-xl bg-[#221BE7] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#1a14b8] shadow-sm"
                     >
                         <AppIcon name="plus" class-name="h-4 w-4" />
@@ -509,7 +509,7 @@ const liveWhatsAppUrl = computed(() => {
                     </p>
                     <div class="mt-6">
                         <Link
-                            :href="`/taller/crear?vehiculo_id=${vehiculo.id}&cliente_id=${vehiculo.cliente_id}`"
+                            :href="vehiculo.cliente_id ? `/taller/crear?vehiculo_id=${vehiculo.id}&cliente_id=${vehiculo.cliente_id}` : `/taller/crear?vehiculo_id=${vehiculo.id}`"
                             class="inline-flex items-center gap-2 rounded-xl bg-[#221BE7] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#1a14b8]"
                         >
                             <AppIcon name="plus" class-name="h-4 w-4" />

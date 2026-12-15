@@ -75,13 +75,18 @@ const openQuickRegisterModal = () => {
     isQuickRegisterModalOpen.value = true;
 };
 
-const handleQuickRegisterCreated = (data: { cliente: Cliente; vehiculo: Vehiculo }) => {
-    // Upsert client in local array
-    const existingClientIndex = localClientes.value.findIndex(c => c.id === data.cliente.id);
-    if (existingClientIndex === -1) {
-        localClientes.value.unshift(data.cliente);
+const handleQuickRegisterCreated = (data: { cliente: Cliente | null; vehiculo: Vehiculo }) => {
+    // Upsert client in local array if provided
+    if (data.cliente) {
+        const existingClientIndex = localClientes.value.findIndex(c => c.id === data.cliente!.id);
+        if (existingClientIndex === -1) {
+            localClientes.value.unshift(data.cliente);
+        } else {
+            localClientes.value[existingClientIndex] = data.cliente;
+        }
+        form.cliente_id = String(data.cliente.id);
     } else {
-        localClientes.value[existingClientIndex] = data.cliente;
+        form.cliente_id = '';
     }
 
     // Upsert vehicle in local array
@@ -92,15 +97,16 @@ const handleQuickRegisterCreated = (data: { cliente: Cliente; vehiculo: Vehiculo
         localVehiculos.value[existingVehiculoIndex] = data.vehiculo;
     }
 
-    // Auto-select newly created/linked client and vehicle
-    form.cliente_id = String(data.cliente.id);
+    // Auto-select newly created/linked vehicle
     form.vehiculo_id = String(data.vehiculo.id);
 
     if (data.vehiculo.kilometraje_actual !== null && data.vehiculo.kilometraje_actual !== undefined) {
         form.kilometraje_ingreso = String(data.vehiculo.kilometraje_actual);
     }
 
-    quickRegisterSuccessMessage.value = `¡Vehículo ${data.vehiculo.patente} (${data.vehiculo.modelo}) y cliente ${data.cliente.nombre_razon_social} registrados y seleccionados con éxito!`;
+    quickRegisterSuccessMessage.value = data.cliente
+        ? `¡Vehículo ${data.vehiculo.patente} (${data.vehiculo.modelo}) y cliente ${data.cliente.nombre_razon_social} registrados y seleccionados con éxito!`
+        : `¡Vehículo ${data.vehiculo.patente} (${data.vehiculo.modelo}) registrado y seleccionado con éxito!`;
     setTimeout(() => {
         quickRegisterSuccessMessage.value = '';
     }, 6000);
@@ -129,8 +135,9 @@ watch(() => form.vehiculo_id, (newVehiculoId) => {
     if (!newVehiculoId) return;
     const vehiculo = localVehiculos.value.find(v => String(v.id) === String(newVehiculoId));
     if (vehiculo) {
-        if (!form.cliente_id || String(form.cliente_id) !== String(vehiculo.cliente_id)) {
-            form.cliente_id = String(vehiculo.cliente_id);
+        const vehiculoClienteId = vehiculo.cliente_id ? String(vehiculo.cliente_id) : '';
+        if (String(form.cliente_id) !== vehiculoClienteId) {
+            form.cliente_id = vehiculoClienteId;
         }
         if (vehiculo.kilometraje_actual !== null && vehiculo.kilometraje_actual !== undefined) {
             form.kilometraje_ingreso = String(vehiculo.kilometraje_actual);
@@ -331,7 +338,7 @@ const submitForm = () => {
                             @click="openQuickRegisterModal"
                         >
                             <AppIcon name="plus" class-name="h-3.5 w-3.5" />
-                            <span>+ Alta Rápida Cliente y Vehículo</span>
+                            <span>Alta Rápida Cliente y Vehículo</span>
                         </button>
                     </div>
 
@@ -376,15 +383,7 @@ const submitForm = () => {
                             <p v-if="form.errors.vehiculo_id" class="mt-1 text-xs text-red-600">
                                 {{ form.errors.vehiculo_id }}
                             </p>
-                            <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                <button
-                                    type="button"
-                                    class="text-[#221BE7] hover:underline inline-flex items-center gap-1 font-semibold cursor-pointer"
-                                    @click="openQuickRegisterModal"
-                                >
-                                    <AppIcon name="plus" class-name="h-3 w-3" />
-                                    <span>¿Vehículo o cliente nuevo? Registrar en 1 paso</span>
-                                </button>
+                            <div class="mt-2 flex items-center justify-end text-xs">
                                 <Link
                                     href="/vehiculos"
                                     class="text-[11px] text-[#757575] hover:text-[#1A1A1A] hover:underline"

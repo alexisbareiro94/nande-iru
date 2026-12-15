@@ -90,7 +90,7 @@ const openCreateModal = () => {
 const openEditModal = (vehiculo: Vehiculo) => {
     editingVehiculo.value = vehiculo;
     form.clearErrors();
-    form.cliente_id = vehiculo.cliente_id;
+    form.cliente_id = vehiculo.cliente_id || '';
     form.mecanico_id = vehiculo.mecanico_id || '';
     form.mecanico_nombre = vehiculo.mecanico_nombre || '';
     form.mecanico_telefono = vehiculo.mecanico_telefono || '';
@@ -423,13 +423,13 @@ const formatKm = (km: number | null) => {
                     <!-- Dueño / Cliente Titular -->
                     <div>
                         <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider mb-1">
-                            1. Cliente Propietario / Dueño *
+                            1. Cliente Propietario / Dueño <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
                         </label>
                         <select
                             v-model="form.cliente_id"
                             class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
                         >
-                            <option value="" disabled>Seleccione el cliente propietario...</option>
+                            <option value="">-- Sin cliente asignado (Opcional) --</option>
                             <option v-for="c in clientes" :key="c.id" :value="c.id">
                                 {{ c.nombre_razon_social }} {{ c.ruc_ci ? `(${c.ruc_ci})` : '' }}
                             </option>
@@ -446,7 +446,7 @@ const formatKm = (km: number | null) => {
                     <div class="border-t border-[#E5E5E5] pt-3 space-y-3">
                         <div>
                             <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider mb-1">
-                                2. Mecánico o Taller Externo
+                                2. Mecánico o Taller Externo <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
                             </label>
                             <select
                                 v-model="form.mecanico_id"

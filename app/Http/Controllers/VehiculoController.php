@@ -94,7 +94,7 @@ class VehiculoController extends Controller
         $tenantId = $user->tenant_id;
 
         /** @var array{
-         *     cliente_id: int,
+         *     cliente_id?: ?int,
          *     mecanico_id?: ?int,
          *     mecanico_nombre?: ?string,
          *     mecanico_telefono?: ?string,
@@ -117,7 +117,7 @@ class VehiculoController extends Controller
     public function update(UpdateVehiculoRequest $request, Vehiculo $vehiculo, UpdateVehiculoAction $action): RedirectResponse
     {
         /** @var array{
-         *     cliente_id: int,
+         *     cliente_id?: ?int,
          *     mecanico_id?: ?int,
          *     mecanico_nombre?: ?string,
          *     mecanico_telefono?: ?string,

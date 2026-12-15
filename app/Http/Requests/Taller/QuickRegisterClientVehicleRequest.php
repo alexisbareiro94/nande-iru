@@ -52,7 +52,6 @@ class QuickRegisterClientVehicleRequest extends FormRequest
                 'max:30',
             ],
             'nombre_razon_social' => [
-                'required_without:cliente_id',
                 'nullable',
                 'string',
                 'max:180',

@@ -36,6 +36,21 @@ class QuickRegisterClientVehicleRequest extends FormRequest
                 'integer',
                 Rule::exists('clientes', 'id')->where('tenant_id', $tenantId),
             ],
+            'mecanico_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('clientes', 'id')->where('tenant_id', $tenantId),
+            ],
+            'mecanico_nombre' => [
+                'nullable',
+                'string',
+                'max:150',
+            ],
+            'mecanico_telefono' => [
+                'nullable',
+                'string',
+                'max:30',
+            ],
             'nombre_razon_social' => [
                 'required_without:cliente_id',
                 'nullable',
@@ -105,6 +120,7 @@ class QuickRegisterClientVehicleRequest extends FormRequest
     {
         return [
             'nombre_razon_social.required_without' => 'El nombre o razón social del cliente es obligatorio.',
+            'mecanico_id.exists' => 'El mecánico o taller seleccionado no es válido.',
             'patente.required' => 'La chapa o patente del vehículo es obligatoria.',
             'patente.unique' => 'Ya existe un vehículo registrado con esta chapa o patente en su empresa.',
             'modelo.required' => 'El modelo del vehículo es obligatorio.',

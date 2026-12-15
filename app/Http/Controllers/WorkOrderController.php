@@ -13,6 +13,7 @@ use App\Actions\Taller\UpdateOrdenItemAction;
 use App\Actions\Taller\UploadWorkOrderPhotoAction;
 use App\Enums\CargoEmpleado;
 use App\Enums\EstadoOperativoOrden;
+use App\Enums\TipoCliente;
 use App\Enums\TipoMarca;
 use App\Http\Requests\Taller\CancelWorkOrderRequest;
 use App\Http\Requests\Taller\CompleteWorkOrderRequest;
@@ -101,6 +102,9 @@ class WorkOrderController extends Controller
             'preselectedClienteId' => $request->filled('cliente_id') ? (int) $request->input('cliente_id') : null,
             'clientes' => Cliente::orderBy('nombre_razon_social')
                 ->get(['id', 'nombre_razon_social', 'ruc_ci', 'telefono', 'permite_cuenta_corriente', 'saldo_pendiente_cache']),
+            'mecanicos' => Cliente::where('tipo_cliente', TipoCliente::TallerMecanico->value)
+                ->orderBy('nombre_razon_social')
+                ->get(['id', 'nombre_razon_social', 'ruc_ci', 'telefono']),
             'vehiculos' => Vehiculo::with(['marca:id,nombre', 'cliente:id,nombre_razon_social', 'mecanico:id,nombre_razon_social'])
                 ->orderBy('patente')
                 ->get(['id', 'cliente_id', 'mecanico_id', 'mecanico_nombre', 'patente', 'modelo', 'marca_id', 'color', 'anio', 'kilometraje_actual', 'medida_cubierta_habitual']),

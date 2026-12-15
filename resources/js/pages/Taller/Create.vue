@@ -8,6 +8,7 @@ import type { CatalogoServicio, Cliente, Empleado, Marca, Producto, Vehiculo } f
 
 const props = defineProps<{
     clientes: Cliente[];
+    mecanicos?: Cliente[];
     vehiculos: Vehiculo[];
     marcas?: Marca[];
     tecnicos: Empleado[];
@@ -1010,6 +1011,7 @@ const submitForm = () => {
         <QuickClientVehicleModal
             :show="isQuickRegisterModalOpen"
             :clientes="localClientes"
+            :mecanicos="mecanicos"
             :marcas="marcas"
             :initial-cliente-id="form.cliente_id"
             @close="isQuickRegisterModalOpen = false"

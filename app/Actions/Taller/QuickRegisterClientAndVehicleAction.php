@@ -12,6 +12,9 @@ class QuickRegisterClientAndVehicleAction
     /**
      * @param array{
      *     cliente_id?: ?int,
+     *     mecanico_id?: ?int,
+     *     mecanico_nombre?: ?string,
+     *     mecanico_telefono?: ?string,
      *     nombre_razon_social?: ?string,
      *     ruc_ci?: ?string,
      *     telefono?: ?string,
@@ -66,6 +69,9 @@ class QuickRegisterClientAndVehicleAction
             $vehiculo = Vehiculo::create([
                 'tenant_id' => $tenantId,
                 'cliente_id' => $cliente->id,
+                'mecanico_id' => ! empty($data['mecanico_id']) ? (int) $data['mecanico_id'] : null,
+                'mecanico_nombre' => ! empty($data['mecanico_nombre']) ? trim((string) $data['mecanico_nombre']) : null,
+                'mecanico_telefono' => ! empty($data['mecanico_telefono']) ? trim((string) $data['mecanico_telefono']) : null,
                 'marca_id' => ! empty($data['marca_id']) ? (int) $data['marca_id'] : null,
                 'patente' => $patente,
                 'modelo' => trim((string) $data['modelo']),
@@ -76,7 +82,7 @@ class QuickRegisterClientAndVehicleAction
                 'observaciones' => ! empty($data['observaciones']) ? trim((string) $data['observaciones']) : null,
             ]);
 
-            $vehiculo->load(['marca:id,nombre', 'cliente:id,nombre_razon_social']);
+            $vehiculo->load(['marca:id,nombre', 'cliente:id,nombre_razon_social', 'mecanico:id,nombre_razon_social']);
 
             return [
                 'cliente' => $cliente,

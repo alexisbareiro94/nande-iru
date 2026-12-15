@@ -3,6 +3,7 @@
 use App\Enums\CargoEmpleado;
 use App\Enums\EstadoOperativoOrden;
 use App\Enums\RolUsuario;
+use App\Enums\TipoCliente;
 use App\Enums\TipoItem;
 use App\Enums\TipoMarca;
 use App\Enums\TipoMovimientoStock;
@@ -766,6 +767,75 @@ test('quick registration isolates tenants and prevents cross tenant client linki
 
     $response->assertUnprocessable();
     $response->assertJsonValidationErrors(['cliente_id']);
+});
+
+test('quick registration can link an external mechanic and enforces tenant isolation on mecanico_id', function () {
+    $tenant = Tenant::factory()->create();
+    $otherTenant = Tenant::factory()->create();
+    $user = User::factory()->create(['tenant_id' => $tenant->id, 'rol' => RolUsuario::JefeTaller]);
+
+    $mecanico = Cliente::create([
+        'tenant_id' => $tenant->id,
+        'nombre_razon_social' => 'Taller Mecánico El Rayo',
+        'tipo_cliente' => TipoCliente::TallerMecanico,
+        'telefono' => '0981 555666',
+    ]);
+
+    $mecanicoOtroTenant = Cliente::create([
+        'tenant_id' => $otherTenant->id,
+        'nombre_razon_social' => 'Taller Externo Otro Tenant',
+        'tipo_cliente' => TipoCliente::TallerMecanico,
+    ]);
+
+    $this->actingAs($user)->get(route('taller.create'))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Taller/Create')
+            ->has('mecanicos', 1)
+            ->where('mecanicos.0.id', $mecanico->id)
+        );
+
+    $response = $this->actingAs($user)->postJson(route('taller.registro-rapido'), [
+        'nombre_razon_social' => 'María Gómez',
+        'patente' => 'MEC 777',
+        'modelo' => 'Tucson',
+        'mecanico_id' => $mecanico->id,
+        'mecanico_nombre' => 'Ramón Valdés',
+        'mecanico_telefono' => '0981 889900',
+    ]);
+
+    $response->assertCreated();
+    $response->assertJson([
+        'success' => true,
+        'vehiculo' => [
+            'patente' => 'MEC777',
+            'mecanico_id' => $mecanico->id,
+            'mecanico_nombre' => 'Ramón Valdés',
+            'mecanico_telefono' => '0981 889900',
+            'mecanico' => [
+                'id' => $mecanico->id,
+                'nombre_razon_social' => 'Taller Mecánico El Rayo',
+            ],
+        ],
+    ]);
+
+    $this->assertDatabaseHas('vehiculos', [
+        'tenant_id' => $tenant->id,
+        'patente' => 'MEC777',
+        'mecanico_id' => $mecanico->id,
+        'mecanico_nombre' => 'Ramón Valdés',
+        'mecanico_telefono' => '0981 889900',
+    ]);
+
+    $crossTenantResponse = $this->actingAs($user)->postJson(route('taller.registro-rapido'), [
+        'nombre_razon_social' => 'Cliente Aislado',
+        'patente' => 'MEC 888',
+        'modelo' => 'Sportage',
+        'mecanico_id' => $mecanicoOtroTenant->id,
+    ]);
+
+    $crossTenantResponse->assertUnprocessable();
+    $crossTenantResponse->assertJsonValidationErrors(['mecanico_id']);
 });
 
 test('user can register a work order with reception checklist and vehicle inspection report', function () {

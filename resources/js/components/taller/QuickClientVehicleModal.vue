@@ -10,10 +10,12 @@ const props = withDefaults(
     defineProps<{
         show: boolean;
         clientes: Cliente[];
+        mecanicos?: Cliente[];
         marcas?: Marca[];
         initialClienteId?: number | string;
     }>(),
     {
+        mecanicos: () => [],
         marcas: () => [],
         initialClienteId: '',
     }
@@ -38,6 +40,9 @@ const http = useHttp({
     anio: null as number | null,
     kilometraje_actual: null as number | null,
     medida_cubierta_habitual: '',
+    mecanico_id: '' as number | string,
+    mecanico_nombre: '',
+    mecanico_telefono: '',
     observaciones: '',
 });
 
@@ -92,6 +97,9 @@ const submit = () => {
             ? Number(http.kilometraje_actual)
             : null,
         medida_cubierta_habitual: http.medida_cubierta_habitual ? http.medida_cubierta_habitual.trim() : null,
+        mecanico_id: http.mecanico_id ? Number(http.mecanico_id) : null,
+        mecanico_nombre: http.mecanico_nombre ? http.mecanico_nombre.trim() : null,
+        mecanico_telefono: http.mecanico_telefono ? http.mecanico_telefono.trim() : null,
         observaciones: http.observaciones ? http.observaciones.trim() : null,
     };
 
@@ -370,6 +378,76 @@ const submit = () => {
                             <p v-if="http.errors.medida_cubierta_habitual" class="mt-1 text-xs text-red-600">
                                 {{ http.errors.medida_cubierta_habitual }}
                             </p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3. Mechanic / External Workshop Section -->
+                <div class="rounded-xl border border-[#E5E5E5] bg-[#F5F5F5]/40 p-4 space-y-4">
+                    <div class="flex items-center gap-2 border-b border-[#E5E5E5] pb-3">
+                        <AppIcon name="wrench" class-name="h-4 w-4 text-[#221BE7]" />
+                        <h4 class="text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
+                            3. Mecánico o Taller Externo
+                            <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
+                        </h4>
+                    </div>
+
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
+                                Taller o Mecánico Registrado
+                            </label>
+                            <select
+                                v-model="http.mecanico_id"
+                                class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                                :class="{ 'border-red-500': http.errors.mecanico_id }"
+                            >
+                                <option value="">-- Seleccione taller registrado (si aplica) --</option>
+                                <option
+                                    v-for="m in (mecanicos && mecanicos.length > 0 ? mecanicos : clientes)"
+                                    :key="m.id"
+                                    :value="m.id"
+                                >
+                                    {{ m.nombre_razon_social }} {{ m.telefono ? `(${m.telefono})` : '' }}
+                                </option>
+                            </select>
+                            <p v-if="http.errors.mecanico_id" class="mt-1 text-xs text-red-600">
+                                {{ http.errors.mecanico_id }}
+                            </p>
+                        </div>
+
+                        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <div>
+                                <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
+                                    Nombre del Mecánico que lo trae
+                                </label>
+                                <input
+                                    v-model="http.mecanico_nombre"
+                                    type="text"
+                                    placeholder="Ej: Ramón Valdés (o taller no registrado)"
+                                    class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                                    :class="{ 'border-red-500': http.errors.mecanico_nombre }"
+                                />
+                                <p v-if="http.errors.mecanico_nombre" class="mt-1 text-xs text-red-600">
+                                    {{ http.errors.mecanico_nombre }}
+                                </p>
+                            </div>
+
+                            <div>
+                                <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
+                                    Teléfono del Mecánico
+                                </label>
+                                <input
+                                    v-model="http.mecanico_telefono"
+                                    type="text"
+                                    placeholder="Ej: 0981 889900"
+                                    class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                                    :class="{ 'border-red-500': http.errors.mecanico_telefono }"
+                                />
+                                <p v-if="http.errors.mecanico_telefono" class="mt-1 text-xs text-red-600">
+                                    {{ http.errors.mecanico_telefono }}
+                                </p>
+                            </div>
                         </div>
                     </div>
                 </div>

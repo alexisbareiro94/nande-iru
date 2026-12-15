@@ -876,3 +876,47 @@ test('checklist_recepcion is optional and defaults to null when omitted or expli
     $orden2 = Orden::where('tenant_id', $tenant->id)->latest('id')->first();
     expect($orden2->ordenTrabajo->checklist_recepcion)->toBeNull();
 });
+
+test('work order photo upload resizes large images and converts them to compact webp', function () {
+    Storage::fake('public');
+
+    $tenant = Tenant::factory()->create();
+    $user = User::factory()->create(['tenant_id' => $tenant->id]);
+    $cliente = Cliente::factory()->create(['tenant_id' => $tenant->id]);
+    $vehiculo = Vehiculo::factory()->create(['tenant_id' => $tenant->id, 'cliente_id' => $cliente->id]);
+
+    $orden = Orden::factory()->create([
+        'tenant_id' => $tenant->id,
+        'cliente_id' => $cliente->id,
+        'vehiculo_id' => $vehiculo->id,
+        'origen' => 'taller',
+        'estado_operativo' => EstadoOperativoOrden::EnProceso,
+    ]);
+
+    $ot = OrdenTrabajo::factory()->create([
+        'tenant_id' => $tenant->id,
+        'orden_id' => $orden->id,
+        'vehiculo_id' => $vehiculo->id,
+    ]);
+
+    $largeImage = UploadedFile::fake()->image('foto_camara.png', 2400, 1800);
+
+    $this->actingAs($user)->post(route('taller.fotos.store', $orden->id), [
+        'foto' => $largeImage,
+        'categoria_archivo' => 'ingreso',
+    ])->assertSessionHasNoErrors();
+
+    $archivo = $ot->fotosIngreso()->first();
+    expect($archivo)->not->toBeNull();
+    expect($archivo->mime_type)->toBe('image/webp');
+    expect($archivo->ruta_storage)->toEndWith('.webp');
+    Storage::disk('public')->assertExists($archivo->ruta_storage);
+
+    $storedContents = Storage::disk('public')->get($archivo->ruta_storage);
+    $dimensions = getimagesizefromstring($storedContents);
+
+    expect($dimensions)->not->toBeFalse();
+    expect($dimensions[0])->toBe(1280);
+    expect($dimensions[1])->toBe(960);
+    expect($archivo->peso_bytes)->toBe(strlen($storedContents));
+});

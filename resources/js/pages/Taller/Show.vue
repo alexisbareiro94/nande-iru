@@ -157,16 +157,89 @@ const triggerPhotoUpload = () => {
     }
 };
 
-const handlePhotoSelected = (event: Event) => {
+const MAX_PHOTO_DIMENSION = 1280;
+const PHOTO_QUALITY = 0.72;
+
+const compressPhotoBeforeUpload = (file: File): Promise<File> => {
+    return new Promise((resolve) => {
+        const objectUrl = URL.createObjectURL(file);
+        const img = new Image();
+
+        img.onload = () => {
+            URL.revokeObjectURL(objectUrl);
+
+            let targetWidth = img.naturalWidth;
+            let targetHeight = img.naturalHeight;
+            let wasResized = false;
+
+            if (targetWidth > MAX_PHOTO_DIMENSION || targetHeight > MAX_PHOTO_DIMENSION) {
+                const scale = Math.min(
+                    MAX_PHOTO_DIMENSION / targetWidth,
+                    MAX_PHOTO_DIMENSION / targetHeight
+                );
+                targetWidth = Math.max(1, Math.round(targetWidth * scale));
+                targetHeight = Math.max(1, Math.round(targetHeight * scale));
+                wasResized = true;
+            }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = targetWidth;
+            canvas.height = targetHeight;
+
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+                resolve(file);
+                return;
+            }
+
+            ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+            const baseName = file.name.replace(/\.[^.]+$/, '') || 'foto';
+
+            canvas.toBlob(
+                (webpBlob) => {
+                    if (webpBlob && (wasResized || webpBlob.size < file.size)) {
+                        resolve(new File([webpBlob], `${baseName}.webp`, { type: 'image/webp' }));
+                        return;
+                    }
+
+                    canvas.toBlob(
+                        (jpegBlob) => {
+                            if (jpegBlob && (wasResized || jpegBlob.size < file.size)) {
+                                resolve(new File([jpegBlob], `${baseName}.jpg`, { type: 'image/jpeg' }));
+                                return;
+                            }
+                            resolve(file);
+                        },
+                        'image/jpeg',
+                        PHOTO_QUALITY
+                    );
+                },
+                'image/webp',
+                PHOTO_QUALITY
+            );
+        };
+
+        img.onerror = () => {
+            URL.revokeObjectURL(objectUrl);
+            resolve(file);
+        };
+
+        img.src = objectUrl;
+    });
+};
+
+const handlePhotoSelected = async (event: Event) => {
     const target = event.target as HTMLInputElement;
     if (!target.files || target.files.length === 0) return;
 
-    const file = target.files[0];
-    const formData = new FormData();
-    formData.append('foto', file);
-    formData.append('categoria_archivo', activePhotoStage.value);
-
+    const rawFile = target.files[0];
     uploadingPhoto.value = true;
+
+    const fileToUpload = await compressPhotoBeforeUpload(rawFile);
+    const formData = new FormData();
+    formData.append('foto', fileToUpload);
+    formData.append('categoria_archivo', activePhotoStage.value);
 
     router.post(`/taller/${props.orden.id}/fotos`, formData, {
         preserveScroll: true,

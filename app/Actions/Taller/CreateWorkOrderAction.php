@@ -26,7 +26,7 @@ class CreateWorkOrderAction
      *
      * @param array{
      *     cliente_id?: ?int,
-     *     vehiculo_id: int,
+     *     vehiculo_id?: ?int,
      *     tecnico_principal_id?: ?int,
      *     vendedor_id?: ?int,
      *     kilometraje_ingreso?: ?int,
@@ -48,29 +48,28 @@ class CreateWorkOrderAction
     {
         return DB::transaction(function () use ($tenantId, $userId, $data): Orden {
             /** @var Vehiculo|null $vehiculo */
-            $vehiculo = Vehiculo::where('id', $data['vehiculo_id'])
-                ->where('tenant_id', $tenantId)
-                ->first();
+            $vehiculo = null;
+            if (! empty($data['vehiculo_id'])) {
+                $vehiculo = Vehiculo::where('id', $data['vehiculo_id'])
+                    ->where('tenant_id', $tenantId)
+                    ->first();
 
-            if ($vehiculo === null) {
-                throw new DomainException('El vehículo seleccionado no existe.');
+                if ($vehiculo === null) {
+                    throw new DomainException('El vehículo seleccionado no existe.');
+                }
             }
 
-            $clienteId = ! empty($data['cliente_id']) ? (int) $data['cliente_id'] : $vehiculo->cliente_id;
+            $clienteId = ! empty($data['cliente_id']) ? (int) $data['cliente_id'] : $vehiculo?->cliente_id;
 
             /** @var Cliente|null $cliente */
-            $cliente = Cliente::where('id', $clienteId)
-                ->where('tenant_id', $tenantId)
-                ->first();
-
-            // if ($cliente === null) {
-            //     throw new DomainException('El cliente seleccionado o asociado al vehículo no existe.');
-            // }
+            $cliente = $clienteId !== null
+                ? Cliente::where('id', $clienteId)->where('tenant_id', $tenantId)->first()
+                : null;
 
             // Kilometraje de ingreso (opcional)
             $kilometrajeIngreso = isset($data['kilometraje_ingreso']) && $data['kilometraje_ingreso'] !== '' && $data['kilometraje_ingreso'] !== null
                 ? (int) $data['kilometraje_ingreso']
-                : $vehiculo->kilometraje_actual;
+                : $vehiculo?->kilometraje_actual;
 
             // Generar número correlativo por tenant: OT-YYYYMM-XXXX
             $prefix = 'OT-'.now()->format('Ym').'-';
@@ -91,7 +90,7 @@ class CreateWorkOrderAction
                 'tenant_id' => $tenantId,
                 'numero_orden' => $numeroOrden,
                 'cliente_id' => $cliente->id ?? null,
-                'vehiculo_id' => $vehiculo->id,
+                'vehiculo_id' => $vehiculo?->id,
                 'vendedor_id' => $data['vendedor_id'] ?? null,
                 'origen' => OrigenOrden::Taller,
                 'fecha_emision' => now(),
@@ -105,16 +104,17 @@ class CreateWorkOrderAction
             OrdenTrabajo::create([
                 'tenant_id' => $tenantId,
                 'orden_id' => $orden->id,
-                'vehiculo_id' => $vehiculo->id,
+                'vehiculo_id' => $vehiculo?->id,
                 'tecnico_principal_id' => $data['tecnico_principal_id'] ?? null,
                 'kilometraje_ingreso' => $kilometrajeIngreso,
                 'diagnostico_ingreso' => isset($data['diagnostico_ingreso']) ? trim((string) $data['diagnostico_ingreso']) : null,
                 'checklist_recepcion' => $data['checklist_recepcion'] ?? null,
+                'requiere_completar_ficha' => $vehiculo === null,
                 'fecha_ingreso' => now(),
             ]);
 
             // Actualizar kilometraje actual del vehículo si el de ingreso es superior
-            if ($kilometrajeIngreso !== null && $kilometrajeIngreso > (int) $vehiculo->kilometraje_actual) {
+            if ($vehiculo !== null && $kilometrajeIngreso !== null && $kilometrajeIngreso > (int) $vehiculo->kilometraje_actual) {
                 $vehiculo->kilometraje_actual = $kilometrajeIngreso;
                 $vehiculo->save();
             }

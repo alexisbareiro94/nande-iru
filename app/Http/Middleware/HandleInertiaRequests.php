@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Services\EndOfMonthInvoicingReminderService;
+use App\Services\PendingWorkOrderDataNotificationService;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -48,6 +49,13 @@ class HandleInertiaRequests extends Middleware
             $alertaFinDeMes = $reminderService->getInAppNotification((int) $user->tenant_id);
         }
 
+        $ordenesPendientesFicha = null;
+        if ($user !== null && ($user->isAdmin() || $user->isJefeTaller() || $user->isCajero())) {
+            /** @var PendingWorkOrderDataNotificationService $pendingWorkOrderService */
+            $pendingWorkOrderService = app(PendingWorkOrderDataNotificationService::class);
+            $ordenesPendientesFicha = $pendingWorkOrderService->getInAppNotification((int) $user->tenant_id);
+        }
+
         return [
             ...parent::share($request),
             'name' => config('app.name'),
@@ -56,6 +64,7 @@ class HandleInertiaRequests extends Middleware
                 'tenant' => $user?->tenant,
             ],
             'alertaFinDeMes' => $alertaFinDeMes,
+            'ordenesPendientesFicha' => $ordenesPendientesFicha,
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),

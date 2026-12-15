@@ -326,10 +326,14 @@ class CajaController extends Controller
             $facturaMsg = " y Factura Legal N° {$primeraImputacion->factura->nro_completo} emitida";
         }
 
+        $fichaPendienteSuffix = $orden->ordenTrabajo?->requiere_completar_ficha
+            ? ' Guardada en Taller para completar datos.'
+            : '';
+
         $msg = match (true) {
-            $orden->estado_pago === EstadoPagoOrden::AcumuladoCuenta => "Servicio rápido #{$orden->numero_orden} devengado a la cuenta corriente del cliente.",
-            $orden->estado_pago === EstadoPagoOrden::Pagado => "Servicio rápido #{$orden->numero_orden} registrado y cobrado con éxito{$facturaMsg}.",
-            default => "Servicio rápido #{$orden->numero_orden} emitido y cargado a la bandeja de cobro.",
+            $orden->estado_pago === EstadoPagoOrden::AcumuladoCuenta => "Orden #{$orden->numero_orden} devengada a la cuenta corriente del cliente.{$fichaPendienteSuffix}",
+            $orden->estado_pago === EstadoPagoOrden::Pagado => "Orden #{$orden->numero_orden} registrada y cobrada con éxito{$facturaMsg}.{$fichaPendienteSuffix}",
+            default => "Orden #{$orden->numero_orden} emitida y cargada a la bandeja de cobro.{$fichaPendienteSuffix}",
         };
 
         $redirect = redirect()->route('caja.index')->with('success', $msg);

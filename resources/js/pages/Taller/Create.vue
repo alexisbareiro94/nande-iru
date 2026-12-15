@@ -364,7 +364,7 @@ const submitForm = () => {
                         <!-- Vehicle Selection -->
                         <div>
                             <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
-                                Vehículo / Chapa <span class="text-red-500">*</span>
+                                Vehículo / Chapa <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
                             </label>
                             <select
                                 v-model="form.vehiculo_id"

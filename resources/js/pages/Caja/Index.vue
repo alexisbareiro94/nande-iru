@@ -1227,7 +1227,7 @@ const submitDeleteSaleWithoutTrace = () => {
                                 @click="openQuickServiceModal"
                             >
                                 <AppIcon name="plus" class-name="h-4 w-4" />
-                                <span>Servicio Rápido / Al Paso</span>
+                                <span>Servicio Rápido</span>
                             </button>
 
                             <button

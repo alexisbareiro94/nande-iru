@@ -1,13 +1,16 @@
 <?php
 
 use App\Enums\CargoEmpleado;
+use App\Enums\EstadoFacturacion;
 use App\Enums\EstadoOperativoOrden;
+use App\Enums\EstadoSesionCaja;
 use App\Enums\RolUsuario;
 use App\Enums\TipoCliente;
 use App\Enums\TipoItem;
 use App\Enums\TipoMarca;
 use App\Enums\TipoMovimientoStock;
 use App\Models\ArchivoAdjunto;
+use App\Models\Caja;
 use App\Models\CatalogoServicio;
 use App\Models\Cliente;
 use App\Models\Empleado;
@@ -16,6 +19,7 @@ use App\Models\MovimientoStock;
 use App\Models\Orden;
 use App\Models\OrdenTrabajo;
 use App\Models\Producto;
+use App\Models\SesionCaja;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Models\Vehiculo;
@@ -1020,4 +1024,127 @@ test('work order photo upload resizes large images and converts them to compact 
     expect($dimensions[0])->toBe(1280);
     expect($dimensions[1])->toBe(960);
     expect($archivo->peso_bytes)->toBe(strlen($storedContents));
+});
+
+test('quick service creates an executed work order without vehicle and notifies until completed', function () {
+    $tenant = Tenant::factory()->create();
+    $admin = User::factory()->create(['tenant_id' => $tenant->id, 'rol' => RolUsuario::Admin]);
+    $caja = Caja::factory()->create(['tenant_id' => $tenant->id]);
+    $sesion = SesionCaja::factory()->create([
+        'tenant_id' => $tenant->id,
+        'caja_id' => $caja->id,
+        'cajero_user_id' => $admin->id,
+        'estado' => EstadoSesionCaja::Abierta,
+    ]);
+
+    $servicio = CatalogoServicio::factory()->create([
+        'tenant_id' => $tenant->id,
+        'nombre' => 'Alineación 3D Rápida',
+        'precio_base' => 120000,
+    ]);
+
+    $tecnico = Empleado::factory()->create([
+        'tenant_id' => $tenant->id,
+        'cargo' => CargoEmpleado::Alineador,
+        'activo' => true,
+    ]);
+
+    // 1. Crear venta rápida solo con ítems (sin vehículo, sin cliente específico, sin técnico)
+    $this->actingAs($admin)->post(route('caja.quick-service'), [
+        'sesion_caja_id' => $sesion->id,
+        'items' => [
+            [
+                'tipo_item' => 'servicio',
+                'catalogo_servicio_id' => $servicio->id,
+                'cantidad' => 1,
+                'precio_unitario_con_iva' => 120000,
+            ],
+        ],
+        'metodos_pago' => [
+            ['metodo_pago' => 'efectivo', 'monto' => 120000],
+        ],
+    ])->assertSessionHasNoErrors();
+
+    $orden = Orden::where('tenant_id', $tenant->id)->latest('id')->firstOrFail();
+    expect($orden->numero_orden)->toStartWith('OT-');
+    expect($orden->origen->value)->toBe('taller');
+    expect($orden->estado_operativo)->toBe(EstadoOperativoOrden::Completada);
+    expect($orden->vehiculo_id)->toBeNull();
+    expect($orden->ordenTrabajo)->not->toBeNull();
+    expect($orden->ordenTrabajo->vehiculo_id)->toBeNull();
+    expect($orden->ordenTrabajo->requiere_completar_ficha)->toBeTrue();
+
+    // Debe aparecer en /taller y en la notificación compartida
+    $this->actingAs($admin)->get(route('taller.index', ['pendientes_ficha' => 1]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->has('ordenes.data', 1)
+            ->where('ordenes.data.0.id', $orden->id)
+            ->where('ordenesPendientesFicha.count', 1)
+        );
+
+    // 2. Completar ficha asignando vehículo, cliente real, técnico principal y técnico por ítem
+    $clienteReal = Cliente::factory()->create(['tenant_id' => $tenant->id, 'ruc_ci' => '4567890-1']);
+    $vehiculo = Vehiculo::factory()->create(['tenant_id' => $tenant->id, 'cliente_id' => $clienteReal->id]);
+    $itemServicio = $orden->items()->firstOrFail();
+
+    $this->actingAs($admin)->put(route('taller.ficha.update', $orden->id), [
+        'vehiculo_id' => $vehiculo->id,
+        'cliente_id' => $clienteReal->id,
+        'tecnico_principal_id' => $tecnico->id,
+        'kilometraje_ingreso' => 98500,
+        'trabajo_realizado' => 'Alineación completa delantera',
+        'item_tecnicos' => [
+            ['id' => $itemServicio->id, 'tecnico_ejecutor_id' => $tecnico->id],
+        ],
+    ])->assertSessionHasNoErrors();
+
+    $orden->refresh();
+    $orden->load(['ordenTrabajo', 'items', 'imputaciones.cobro']);
+    expect($orden->vehiculo_id)->toBe($vehiculo->id);
+    expect($orden->cliente_id)->toBe($clienteReal->id);
+    expect($orden->ordenTrabajo->vehiculo_id)->toBe($vehiculo->id);
+    expect($orden->ordenTrabajo->tecnico_principal_id)->toBe($tecnico->id);
+    expect($orden->ordenTrabajo->requiere_completar_ficha)->toBeFalse();
+    expect($orden->items->first()->tecnico_ejecutor_id)->toBe($tecnico->id);
+    expect($orden->imputaciones->first()->cobro->cliente_id)->toBe($clienteReal->id);
+
+    // Notificación debe desaparecer
+    $this->actingAs($admin)->get(route('taller.index'))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('ordenesPendientesFicha', null));
+});
+
+test('work order without vehicle can be marked complete without assigning a vehicle and invoiced client cannot be changed', function () {
+    $tenant = Tenant::factory()->create();
+    $admin = User::factory()->create(['tenant_id' => $tenant->id, 'rol' => RolUsuario::Admin]);
+    $clienteA = Cliente::factory()->create(['tenant_id' => $tenant->id]);
+    $clienteB = Cliente::factory()->create(['tenant_id' => $tenant->id]);
+
+    // Crear OT estándar sin vehículo
+    $this->actingAs($admin)->post(route('taller.store'), [
+        'cliente_id' => $clienteA->id,
+        'vehiculo_id' => null,
+        'diagnostico_ingreso' => 'Venta de cubierta suelta para llevar',
+    ])->assertSessionHasNoErrors();
+
+    $orden = Orden::where('tenant_id', $tenant->id)->latest('id')->firstOrFail();
+    expect($orden->vehiculo_id)->toBeNull();
+    expect($orden->ordenTrabajo->requiere_completar_ficha)->toBeTrue();
+
+    // Marcar ficha completa sin asignar vehículo
+    $this->actingAs($admin)->put(route('taller.ficha.update', $orden->id), [
+        'marcar_ficha_completa' => true,
+    ])->assertSessionHasNoErrors();
+
+    expect($orden->ordenTrabajo->fresh()->requiere_completar_ficha)->toBeFalse();
+
+    // Si la orden ya está acumulada o facturada, no permite cambiar cliente
+    $orden->update(['estado_facturacion' => EstadoFacturacion::FacturadoTotal]);
+
+    $response = $this->actingAs($admin)->put(route('taller.ficha.update', $orden->id), [
+        'cliente_id' => $clienteB->id,
+    ]);
+    $response->assertSessionHasErrors('cliente_id');
+    expect($orden->fresh()->cliente_id)->toBe($clienteA->id);
 });

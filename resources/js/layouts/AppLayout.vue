@@ -38,6 +38,31 @@ interface AlertaFinDeMes {
 }
 
 const alertaFinDeMes = computed(() => page.props.alertaFinDeMes as AlertaFinDeMes | null | undefined);
+
+interface OrdenesPendientesFicha {
+    count: number;
+    items: Array<{
+        id: number;
+        numero_orden: string;
+        total_general: number;
+        fecha_emision: string;
+        cliente_nombre: string;
+        faltantes: string[];
+    }>;
+}
+
+const ordenesPendientesFicha = computed(() => page.props.ordenesPendientesFicha as OrdenesPendientesFicha | null | undefined);
+const totalNotificaciones = computed(() => {
+    let total = 0;
+    if (alertaFinDeMes.value?.activo) {
+        total += alertaFinDeMes.value.ordenes_count;
+    }
+    if (ordenesPendientesFicha.value?.count) {
+        total += ordenesPendientesFicha.value.count;
+    }
+    return total;
+});
+const hasNotifications = computed(() => Boolean(alertaFinDeMes.value?.activo) || Boolean(ordenesPendientesFicha.value?.count));
 const notificationDropdownOpen = ref(false);
 const bannerDismissed = ref(false);
 
@@ -487,24 +512,24 @@ const toggleGroup = (groupId: string): void => {
                         <button
                             type="button"
                             class="relative flex h-9 w-9 items-center justify-center rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] text-[#1A1A1A] hover:bg-white hover:text-[#221BE7] transition-colors"
-                            :class="alertaFinDeMes?.activo ? 'border-amber-300 bg-amber-50 text-amber-700' : ''"
+                            :class="hasNotifications ? 'border-amber-300 bg-amber-50 text-amber-700' : ''"
                             title="Notificaciones y avisos del sistema"
                             aria-label="Notificaciones del sistema"
                             @click="notificationDropdownOpen = !notificationDropdownOpen"
                         >
                             <AppIcon name="bell" class-name="h-4 w-4" />
                             <span
-                                v-if="alertaFinDeMes?.activo"
+                                v-if="hasNotifications"
                                 class="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white shadow-xs animate-pulse"
                             >
-                                {{ alertaFinDeMes.ordenes_count }}
+                                {{ totalNotificaciones }}
                             </span>
                         </button>
 
                         <!-- Notification Dropdown Menu -->
                         <div
                             v-if="notificationDropdownOpen"
-                            class="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-[#E5E5E5] bg-white p-4 shadow-xl z-50 text-left"
+                            class="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-[#E5E5E5] bg-white p-4 shadow-xl z-50 text-left max-h-[80vh] overflow-y-auto"
                         >
                             <div class="flex items-center justify-between border-b border-[#E5E5E5] pb-2.5">
                                 <div class="flex items-center gap-2">
@@ -514,11 +539,57 @@ const toggleGroup = (groupId: string): void => {
                                     </h3>
                                 </div>
                                 <span
-                                    v-if="alertaFinDeMes?.activo"
+                                    v-if="hasNotifications"
                                     class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 border border-amber-200"
                                 >
-                                    Cierre de Mes
+                                    {{ totalNotificaciones }} pendientes
                                 </span>
+                            </div>
+
+                            <!-- Órdenes rápidas pendientes de completar datos -->
+                            <div v-if="ordenesPendientesFicha?.count" class="mt-3 space-y-2.5">
+                                <div class="rounded-xl border border-[#221BE7]/20 bg-[#221BE7]/5 p-3 space-y-2">
+                                    <div class="flex items-center justify-between gap-2">
+                                        <p class="text-xs font-bold text-[#1A1A1A]">
+                                            Órdenes rápidas sin ficha completa ({{ ordenesPendientesFicha.count }})
+                                        </p>
+                                    </div>
+                                    <p class="text-[11px] text-[#757575] leading-snug">
+                                        Se registraron solo con ítems. Completa vehículo, cliente o técnico cuando tengas los datos.
+                                    </p>
+
+                                    <div class="space-y-1.5 max-h-48 overflow-y-auto">
+                                        <Link
+                                            v-for="item in ordenesPendientesFicha.items"
+                                            :key="item.id"
+                                            :href="`/taller/${item.id}`"
+                                            class="flex items-center justify-between gap-2 rounded-lg border border-[#E5E5E5] bg-white px-2.5 py-2 text-xs hover:border-[#221BE7] hover:bg-[#221BE7]/5 transition"
+                                            @click="notificationDropdownOpen = false"
+                                        >
+                                            <div class="min-w-0">
+                                                <p class="font-mono font-bold text-[#221BE7]">
+                                                    {{ item.numero_orden }}
+                                                </p>
+                                                <p class="text-[10px] text-[#757575] truncate">
+                                                    Falta: {{ item.faltantes.join(', ') }}
+                                                </p>
+                                            </div>
+                                            <div class="text-right shrink-0">
+                                                <p class="font-bold text-[#1A1A1A]">{{ formatGs(item.total_general) }}</p>
+                                                <p class="text-[10px] text-[#757575]">{{ item.fecha_emision }}</p>
+                                            </div>
+                                        </Link>
+                                    </div>
+
+                                    <Link
+                                        href="/taller?pendientes_ficha=1"
+                                        class="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#221BE7] px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-[#1a14b8] transition"
+                                        @click="notificationDropdownOpen = false"
+                                    >
+                                        <span>Ver todas en Taller</span>
+                                        <AppIcon name="chevron-right" class-name="h-3.5 w-3.5" />
+                                    </Link>
+                                </div>
                             </div>
 
                             <!-- Alert Body -->
@@ -557,7 +628,7 @@ const toggleGroup = (groupId: string): void => {
                                 </Link>
                             </div>
 
-                            <div v-else class="py-6 text-center">
+                            <div v-if="!hasNotifications" class="py-6 text-center">
                                 <AppIcon name="check" class-name="mx-auto h-8 w-8 text-[#757575]/40" />
                                 <p class="mt-2 text-xs font-medium text-[#757575]">
                                     No hay avisos urgentes en este momento.

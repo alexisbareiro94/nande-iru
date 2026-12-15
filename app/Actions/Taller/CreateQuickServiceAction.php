@@ -13,6 +13,7 @@ use App\Enums\TipoItem;
 use App\Enums\TipoMovimientoStock;
 use App\Models\Cliente;
 use App\Models\Orden;
+use App\Models\OrdenTrabajo;
 use App\Models\Vehiculo;
 use App\Services\IvaCalculatorService;
 use DomainException;
@@ -34,6 +35,7 @@ class CreateQuickServiceAction
      * @param array{
      *     cliente_id?: ?int,
      *     vehiculo_id?: ?int,
+     *     tecnico_principal_id?: ?int,
      *     observaciones?: ?string,
      *     items: list<array{
      *         tipo_item: string,
@@ -90,8 +92,8 @@ class CreateQuickServiceAction
                 $vehiculoId = $vehiculo?->id;
             }
 
-            // 3. Generar número correlativo: CR-YYYYMM-XXXX
-            $prefix = 'CR-'.now()->format('Ym').'-';
+            // 3. Generar número correlativo unificado de Orden de Trabajo: OT-YYYYMM-XXXX
+            $prefix = 'OT-'.now()->format('Ym').'-';
             $latest = Orden::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where('numero_orden', 'like', "{$prefix}%")
@@ -104,7 +106,7 @@ class CreateQuickServiceAction
             }
             $numeroOrden = $prefix.str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
 
-            // 4. Crear la orden comercial
+            // 4. Crear la orden como Orden de Trabajo ejecutada (finalizada en taller)
             /** @var Orden $orden */
             $orden = Orden::create([
                 'tenant_id' => $tenantId,
@@ -112,13 +114,27 @@ class CreateQuickServiceAction
                 'cliente_id' => $cliente->id,
                 'vehiculo_id' => $vehiculoId,
                 'vendedor_id' => null,
-                'origen' => OrigenOrden::CajaRapida,
+                'origen' => OrigenOrden::Taller,
                 'fecha_emision' => now(),
-                'estado_operativo' => EstadoOperativoOrden::Completada,
+                'estado_operativo' => EstadoOperativoOrden::FinalizadaTaller,
                 'estado_pago' => EstadoPagoOrden::Pendiente,
                 'estado_facturacion' => EstadoFacturacion::NoFacturado,
                 'observaciones' => isset($data['observaciones']) ? trim((string) $data['observaciones']) : null,
                 'created_by' => $userId,
+            ]);
+
+            $tecnicoPrincipalId = ! empty($data['tecnico_principal_id']) ? (int) $data['tecnico_principal_id'] : null;
+            $esConsumidorFinal = $cliente->ruc_ci === '44444401-7';
+            $requiereCompletarFicha = $vehiculoId === null || $tecnicoPrincipalId === null || $esConsumidorFinal;
+
+            OrdenTrabajo::create([
+                'tenant_id' => $tenantId,
+                'orden_id' => $orden->id,
+                'vehiculo_id' => $vehiculoId,
+                'tecnico_principal_id' => $tecnicoPrincipalId,
+                'requiere_completar_ficha' => $requiereCompletarFicha,
+                'fecha_ingreso' => now(),
+                'fecha_finalizacion' => now(),
             ]);
 
             // 5. Imputar ítems congelando costos y calculando IVA
@@ -206,7 +222,7 @@ class CreateQuickServiceAction
                 $orden->refresh();
             }
 
-            return $orden->load(['items.producto', 'items.servicio', 'cliente', 'vehiculo']);
+            return $orden->load(['ordenTrabajo', 'items.producto', 'items.servicio', 'cliente', 'vehiculo']);
         });
     }
 }

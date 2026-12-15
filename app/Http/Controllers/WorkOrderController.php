@@ -10,9 +10,12 @@ use App\Actions\Taller\DeleteWorkOrderPhotoAction;
 use App\Actions\Taller\QuickRegisterClientAndVehicleAction;
 use App\Actions\Taller\RemoveOrdenItemAction;
 use App\Actions\Taller\UpdateOrdenItemAction;
+use App\Actions\Taller\UpdateWorkOrderMetadataAction;
 use App\Actions\Taller\UploadWorkOrderPhotoAction;
 use App\Enums\CargoEmpleado;
+use App\Enums\EstadoFacturacion;
 use App\Enums\EstadoOperativoOrden;
+use App\Enums\EstadoPagoOrden;
 use App\Enums\TipoCliente;
 use App\Enums\TipoMarca;
 use App\Http\Requests\Taller\CancelWorkOrderRequest;
@@ -21,6 +24,7 @@ use App\Http\Requests\Taller\QuickRegisterClientVehicleRequest;
 use App\Http\Requests\Taller\StoreOrdenItemRequest;
 use App\Http\Requests\Taller\StoreWorkOrderRequest;
 use App\Http\Requests\Taller\UpdateOrdenItemRequest;
+use App\Http\Requests\Taller\UpdateWorkOrderMetadataRequest;
 use App\Http\Requests\Taller\UploadWorkOrderPhotoRequest;
 use App\Models\ArchivoAdjunto;
 use App\Models\CatalogoServicio;
@@ -46,6 +50,7 @@ class WorkOrderController extends Controller
     {
         $search = $request->string('search')->trim()->toString();
         $estado = $request->string('estado')->trim()->toString();
+        $pendientesFicha = $request->boolean('pendientes_ficha');
 
         $query = Orden::query()
             ->where('origen', 'taller')
@@ -69,13 +74,23 @@ class WorkOrderController extends Controller
             ->when($estado !== '', function ($q) use ($estado): void {
                 $q->where('estado_operativo', $estado);
             })
+            ->when($pendientesFicha, function ($q): void {
+                $q->where('estado_operativo', '!=', EstadoOperativoOrden::Anulada->value)
+                    ->whereHas('ordenTrabajo', fn ($ot) => $ot->where('requiere_completar_ficha', true));
+            })
             ->orderByDesc('id');
+
+        $pendientesFichaCount = Orden::where('origen', 'taller')
+            ->where('estado_operativo', '!=', EstadoOperativoOrden::Anulada->value)
+            ->whereHas('ordenTrabajo', fn ($ot) => $ot->where('requiere_completar_ficha', true))
+            ->count();
 
         return Inertia::render('Taller/Index', [
             'ordenes' => $query->paginate(15)->withQueryString(),
             'filters' => [
                 'search' => $search,
                 'estado' => $estado,
+                'pendientes_ficha' => $pendientesFicha,
             ],
             'stats' => [
                 'total_en_proceso' => Orden::where('origen', 'taller')->where('estado_operativo', EstadoOperativoOrden::EnProceso->value)->count(),
@@ -84,6 +99,7 @@ class WorkOrderController extends Controller
                     ->where('estado_operativo', EstadoOperativoOrden::Completada->value)
                     ->whereDate('fecha_emision', today())
                     ->count(),
+                'total_pendientes_ficha' => $pendientesFichaCount,
             ],
             'estados' => [
                 ['value' => 'en_proceso', 'label' => 'En Proceso / Taller'],
@@ -191,8 +207,25 @@ class WorkOrderController extends Controller
             'items.tecnicoEjecutor',
         ]);
 
+        $puedeCambiarCliente = $orden->estado_operativo !== EstadoOperativoOrden::Anulada
+            && $orden->estado_facturacion === EstadoFacturacion::NoFacturado
+            && ! $orden->facturas()->where('estado', '!=', 'anulada')->exists()
+            && $orden->estado_pago !== EstadoPagoOrden::AcumuladoCuenta;
+
         return Inertia::render('Taller/Show', [
             'orden' => $orden,
+            'puedeCambiarCliente' => $puedeCambiarCliente,
+            'clientes' => Cliente::orderBy('nombre_razon_social')
+                ->get(['id', 'nombre_razon_social', 'ruc_ci', 'telefono']),
+            'mecanicos' => Cliente::where('tipo_cliente', TipoCliente::TallerMecanico->value)
+                ->orderBy('nombre_razon_social')
+                ->get(['id', 'nombre_razon_social', 'ruc_ci', 'telefono']),
+            'vehiculos' => Vehiculo::with(['marca:id,nombre', 'cliente:id,nombre_razon_social', 'mecanico:id,nombre_razon_social'])
+                ->orderBy('patente')
+                ->get(['id', 'cliente_id', 'mecanico_id', 'mecanico_nombre', 'patente', 'modelo', 'marca_id', 'color', 'anio', 'kilometraje_actual', 'medida_cubierta_habitual']),
+            'marcas' => Marca::where('tipo', TipoMarca::Vehiculo->value)
+                ->orderBy('nombre')
+                ->get(['id', 'nombre']),
             'tecnicos' => Empleado::where('activo', true)
                 ->whereIn('cargo', [CargoEmpleado::Alineador->value, CargoEmpleado::Gomero->value, CargoEmpleado::Mecanico->value])
                 ->orderBy('nombre_completo')
@@ -204,6 +237,43 @@ class WorkOrderController extends Controller
                 ->orderBy('nombre')
                 ->get(['id', 'nombre', 'codigo', 'precio_base', 'tasa_iva']),
         ]);
+    }
+
+    public function updateMetadata(
+        UpdateWorkOrderMetadataRequest $request,
+        Orden $orden,
+        UpdateWorkOrderMetadataAction $action
+    ): RedirectResponse {
+        $this->authorizeTenant($orden);
+
+        /** @var User $user */
+        $user = $request->user();
+
+        /** @var array{
+         *     cliente_id?: ?int,
+         *     vehiculo_id?: ?int,
+         *     tecnico_principal_id?: ?int,
+         *     kilometraje_ingreso?: ?int,
+         *     diagnostico_ingreso?: ?string,
+         *     trabajo_realizado?: ?string,
+         *     observaciones?: ?string,
+         *     proximo_servicio_km?: ?int,
+         *     proximo_servicio_fecha?: ?string,
+         *     valores_alineacion?: ?array<string, mixed>,
+         *     item_tecnicos?: list<array{id: int, tecnico_ejecutor_id?: ?int}>,
+         *     marcar_ficha_completa?: ?bool
+         * } $validated */
+        $validated = $request->validated();
+
+        try {
+            $action->execute((int) $user->tenant_id, $orden, $validated);
+        } catch (DomainException $e) {
+            return redirect()->back()
+                ->withErrors(['cliente_id' => $e->getMessage()])
+                ->with('error', $e->getMessage());
+        }
+
+        return redirect()->back()->with('success', 'Ficha de la orden de trabajo actualizada correctamente.');
     }
 
     public function addItem(StoreOrdenItemRequest $request, Orden $orden, AddOrdenItemAction $action): RedirectResponse

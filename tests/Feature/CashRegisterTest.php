@@ -244,7 +244,7 @@ test('cashier can register and charge a quick walk-in service in one step', func
 
     $response->assertSessionHasNoErrors();
     $postCobro = session('postCobro');
-    $orden = Orden::where('tenant_id', $tenant->id)->where('origen', 'caja_rapida')->first();
+    $orden = Orden::where('tenant_id', $tenant->id)->where('origen', 'taller')->first();
     expect($postCobro)->not->toBeNull();
     expect($postCobro)->toHaveKeys(['cobro_id', 'numero_recibo', 'monto_total', 'cliente_id', 'cliente_nombre', 'cliente_ruc', 'orden_ids', 'numero_orden', 'ya_facturado']);
     expect((float) $postCobro['monto_total'])->toEqual(35000.0);
@@ -252,7 +252,9 @@ test('cashier can register and charge a quick walk-in service in one step', func
     expect($postCobro['numero_orden'])->toBe($orden->numero_orden);
     expect($postCobro['ya_facturado'])->toBeFalse();
     expect($orden)->not->toBeNull();
-    expect($orden->numero_orden)->toStartWith('CR-');
+    expect($orden->numero_orden)->toStartWith('OT-');
+    expect($orden->ordenTrabajo)->not->toBeNull();
+    expect($orden->ordenTrabajo->requiere_completar_ficha)->toBeTrue();
     expect((float) $orden->total_general)->toBe(35000.0);
     expect($orden->estado_pago->value)->toBe(EstadoPagoOrden::Pagado->value);
     expect($orden->estado_operativo->value)->toBe(EstadoOperativoOrden::Completada->value);
@@ -823,7 +825,7 @@ test('cashier can create quick service with item discounts and charge discounted
     $response = $this->actingAs($cajero)->post(route('caja.quick-service'), $payload);
 
     $response->assertSessionHasNoErrors();
-    $orden = Orden::where('tenant_id', $tenant->id)->where('origen', 'caja_rapida')->first();
+    $orden = Orden::where('tenant_id', $tenant->id)->where('origen', 'taller')->first();
     expect($orden)->not->toBeNull();
     expect((float) $orden->subtotal_bruto)->toBe(150000.0);
     expect((float) $orden->descuento_total)->toBe(30000.0);
@@ -894,7 +896,7 @@ test('cashier can create quick service with total discount distributed proportio
     $response = $this->actingAs($cajero)->post(route('caja.quick-service'), $payload);
 
     $response->assertSessionHasNoErrors();
-    $orden = Orden::where('tenant_id', $tenant->id)->where('origen', 'caja_rapida')->first();
+    $orden = Orden::where('tenant_id', $tenant->id)->where('origen', 'taller')->first();
     expect($orden)->not->toBeNull();
     expect((float) $orden->subtotal_bruto)->toBe(200000.0);
     expect((float) $orden->descuento_total)->toBe(50000.0);

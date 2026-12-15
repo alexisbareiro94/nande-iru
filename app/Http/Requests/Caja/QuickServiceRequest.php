@@ -20,6 +20,9 @@ class QuickServiceRequest extends FormRequest
         if ($this->vehiculo_id === '' || $this->vehiculo_id === 'null') {
             $merge['vehiculo_id'] = null;
         }
+        if ($this->tecnico_principal_id === '' || $this->tecnico_principal_id === 'null') {
+            $merge['tecnico_principal_id'] = null;
+        }
         if (! empty($merge)) {
             $this->merge($merge);
         }
@@ -33,6 +36,7 @@ class QuickServiceRequest extends FormRequest
         return [
             'cliente_id' => ['nullable', 'integer', 'exists:clientes,id'],
             'vehiculo_id' => ['nullable', 'integer', 'exists:vehiculos,id'],
+            'tecnico_principal_id' => ['nullable', 'integer', 'exists:empleados,id'],
             'observaciones' => ['nullable', 'string', 'max:1000'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.tipo_item' => ['required', 'string', 'in:producto,servicio'],

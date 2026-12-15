@@ -1,17 +1,32 @@
 <script setup lang="ts">
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import QuickClientVehicleModal from '../../components/taller/QuickClientVehicleModal.vue';
 import AppIcon from '../../components/ui/AppIcon.vue';
 import Modal from '../../components/ui/Modal.vue';
 import AppLayout from '../../layouts/AppLayout.vue';
-import type { ArchivoAdjunto, CatalogoServicio, Empleado, Orden, OrdenItem, Producto } from '../../types';
+import type { ArchivoAdjunto, CatalogoServicio, Cliente, Empleado, Marca, Orden, OrdenItem, Producto, Vehiculo } from '../../types';
 
-const props = defineProps<{
-    orden: Orden;
-    tecnicos: Empleado[];
-    productos: Producto[];
-    servicios: CatalogoServicio[];
-}>();
+const props = withDefaults(
+    defineProps<{
+        orden: Orden;
+        tecnicos: Empleado[];
+        productos: Producto[];
+        servicios: CatalogoServicio[];
+        puedeCambiarCliente?: boolean;
+        clientes?: Cliente[];
+        mecanicos?: Cliente[];
+        vehiculos?: Vehiculo[];
+        marcas?: Marca[];
+    }>(),
+    {
+        puedeCambiarCliente: false,
+        clientes: () => [],
+        mecanicos: () => [],
+        vehiculos: () => [],
+        marcas: () => [],
+    }
+);
 
 // --- Formatting Helpers ---
 const formatGs = (amount: number | string) => {
@@ -73,6 +88,26 @@ const statusBadge = computed(() => {
 });
 
 const isEditable = computed(() => props.orden.estado_operativo === 'en_proceso');
+const canEditMetadata = computed(() => props.orden.estado_operativo !== 'anulada');
+
+const localClientes = ref<Cliente[]>([...props.clientes]);
+const localVehiculos = ref<Vehiculo[]>([...props.vehiculos]);
+
+watch(
+    () => props.clientes,
+    (next) => {
+        localClientes.value = [...next];
+    },
+    { deep: true }
+);
+
+watch(
+    () => props.vehiculos,
+    (next) => {
+        localVehiculos.value = [...next];
+    },
+    { deep: true }
+);
 
 // ==========================================
 // ITEM MANAGEMENT (ADD / EDIT / DELETE)
@@ -323,6 +358,130 @@ const alignmentValues = ref({
     caster_del: (props.orden.orden_trabajo?.valores_alineacion as any)?.caster_del || '',
     alineacion_tras: (props.orden.orden_trabajo?.valores_alineacion as any)?.alineacion_tras || '',
 });
+
+// ==========================================
+// METADATA EDITING (VEHICLE, CLIENT, MECHANIC, TECHNICIAN)
+// ==========================================
+const isEditMetadataModalOpen = ref(false);
+const isQuickRegisterModalOpen = ref(false);
+
+interface ItemTecnicoDraft {
+    id: number;
+    descripcion: string;
+    tecnico_ejecutor_id: number | string;
+}
+
+const metadataForm = useForm({
+    vehiculo_id: (props.orden.vehiculo_id || '') as number | string,
+    cliente_id: (props.orden.cliente_id || '') as number | string,
+    tecnico_principal_id: (props.orden.orden_trabajo?.tecnico_principal_id || '') as number | string,
+    kilometraje_ingreso: (props.orden.orden_trabajo?.kilometraje_ingreso ?? '') as number | string,
+    diagnostico_ingreso: props.orden.orden_trabajo?.diagnostico_ingreso || '',
+    trabajo_realizado: props.orden.orden_trabajo?.trabajo_realizado || '',
+    observaciones: props.orden.observaciones || '',
+    item_tecnicos: [] as ItemTecnicoDraft[],
+    marcar_ficha_completa: false,
+});
+
+const openEditMetadataModal = () => {
+    metadataForm.clearErrors();
+    metadataForm.vehiculo_id = props.orden.vehiculo_id || '';
+    metadataForm.cliente_id = props.orden.cliente_id || '';
+    metadataForm.tecnico_principal_id = props.orden.orden_trabajo?.tecnico_principal_id || '';
+    metadataForm.kilometraje_ingreso = props.orden.orden_trabajo?.kilometraje_ingreso ?? '';
+    metadataForm.diagnostico_ingreso = props.orden.orden_trabajo?.diagnostico_ingreso || '';
+    metadataForm.trabajo_realizado = props.orden.orden_trabajo?.trabajo_realizado || '';
+    metadataForm.observaciones = props.orden.observaciones || '';
+    metadataForm.marcar_ficha_completa = ! props.orden.orden_trabajo?.requiere_completar_ficha;
+    metadataForm.item_tecnicos = (props.orden.items || [])
+        .filter((it) => it.tipo_item === 'servicio')
+        .map((it) => ({
+            id: it.id,
+            descripcion: it.descripcion_historica,
+            tecnico_ejecutor_id: it.tecnico_ejecutor_id || '',
+        }));
+    isEditMetadataModalOpen.value = true;
+};
+
+const onMetadataVehiculoChange = () => {
+    if (! metadataForm.vehiculo_id) return;
+    const vehiculo = localVehiculos.value.find((v) => String(v.id) === String(metadataForm.vehiculo_id));
+    if (! vehiculo) return;
+
+    if (vehiculo.kilometraje_actual !== null && vehiculo.kilometraje_actual !== undefined && metadataForm.kilometraje_ingreso === '') {
+        metadataForm.kilometraje_ingreso = vehiculo.kilometraje_actual;
+    }
+
+    if (props.puedeCambiarCliente && vehiculo.cliente_id) {
+        const currentCliente = localClientes.value.find((c) => String(c.id) === String(metadataForm.cliente_id));
+        if (! metadataForm.cliente_id || currentCliente?.ruc_ci === '44444401-7') {
+            metadataForm.cliente_id = vehiculo.cliente_id;
+        }
+    }
+};
+
+const selectedMetadataVehiculo = computed(() => {
+    if (! metadataForm.vehiculo_id) return null;
+    return localVehiculos.value.find((v) => String(v.id) === String(metadataForm.vehiculo_id)) || null;
+});
+
+const handleQuickRegisterCreated = (data: { cliente: Cliente | null; vehiculo: Vehiculo }) => {
+    if (data.cliente) {
+        const idx = localClientes.value.findIndex((c) => c.id === data.cliente!.id);
+        if (idx === -1) {
+            localClientes.value.unshift(data.cliente);
+        } else {
+            localClientes.value[idx] = data.cliente;
+        }
+        if (props.puedeCambiarCliente) {
+            metadataForm.cliente_id = data.cliente.id;
+        }
+    }
+
+    const vIdx = localVehiculos.value.findIndex((v) => v.id === data.vehiculo.id);
+    if (vIdx === -1) {
+        localVehiculos.value.unshift(data.vehiculo);
+    } else {
+        localVehiculos.value[vIdx] = data.vehiculo;
+    }
+
+    metadataForm.vehiculo_id = data.vehiculo.id;
+    if (data.vehiculo.kilometraje_actual !== null && data.vehiculo.kilometraje_actual !== undefined) {
+        metadataForm.kilometraje_ingreso = data.vehiculo.kilometraje_actual;
+    }
+};
+
+const submitEditMetadata = () => {
+    metadataForm
+        .transform((data) => ({
+            vehiculo_id: data.vehiculo_id ? Number(data.vehiculo_id) : null,
+            cliente_id: props.puedeCambiarCliente ? (data.cliente_id ? Number(data.cliente_id) : null) : props.orden.cliente_id,
+            tecnico_principal_id: data.tecnico_principal_id ? Number(data.tecnico_principal_id) : null,
+            kilometraje_ingreso: data.kilometraje_ingreso !== '' && data.kilometraje_ingreso !== null ? Number(data.kilometraje_ingreso) : null,
+            diagnostico_ingreso: data.diagnostico_ingreso || null,
+            trabajo_realizado: data.trabajo_realizado || null,
+            observaciones: data.observaciones || null,
+            item_tecnicos: data.item_tecnicos.map((it) => ({
+                id: it.id,
+                tecnico_ejecutor_id: it.tecnico_ejecutor_id ? Number(it.tecnico_ejecutor_id) : null,
+            })),
+            marcar_ficha_completa: Boolean(data.marcar_ficha_completa),
+        }))
+        .put(`/taller/${props.orden.id}/ficha`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                isEditMetadataModalOpen.value = false;
+            },
+        });
+};
+
+const markFichaCompleteWithoutVehicle = () => {
+    router.put(
+        `/taller/${props.orden.id}/ficha`,
+        { marcar_ficha_completa: true },
+        { preserveScroll: true }
+    );
+};
 </script>
 
 <template>
@@ -342,6 +501,17 @@ const alignmentValues = ref({
 
                 <!-- Actions Top Bar -->
                 <div class="flex flex-wrap items-center gap-2">
+                    <!-- Editar Ficha / Vehículo / Técnico -->
+                    <button
+                        v-if="canEditMetadata"
+                        type="button"
+                        class="inline-flex items-center gap-1.5 rounded-xl border border-[#221BE7] bg-white px-3.5 py-2 text-xs font-bold text-[#221BE7] hover:bg-[#221BE7]/5 transition-colors"
+                        @click="openEditMetadataModal"
+                    >
+                        <AppIcon name="edit" class-name="h-4 w-4" />
+                        <span>Editar Ficha / Vehículo</span>
+                    </button>
+
                     <!-- Imprimir Voucher -->
                     <Link
                         :href="`/taller/${orden.id}/imprimir`"
@@ -371,6 +541,42 @@ const alignmentValues = ref({
                     >
                         <AppIcon name="trash" class-name="h-3.5 w-3.5" />
                         <span>Anular Orden</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Pending Metadata Alert Banner -->
+            <div
+                v-if="canEditMetadata && orden.orden_trabajo?.requiere_completar_ficha"
+                class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs"
+            >
+                <div class="flex items-start gap-3">
+                    <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500 text-white">
+                        <AppIcon name="alert-circle" class-name="h-4 w-4" />
+                    </div>
+                    <div>
+                        <p class="font-bold text-amber-950">
+                            Orden rápida pendiente de completar datos de ficha
+                        </p>
+                        <p class="text-amber-800 mt-0.5">
+                            Esta orden se creó rápidamente solo con sus ítems. Puedes asignarle el vehículo, cliente, mecánico y técnico responsable o marcarla como completa si es venta sin vehículo.
+                        </p>
+                    </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                        type="button"
+                        class="rounded-xl bg-[#221BE7] px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#1a14b8] transition-colors"
+                        @click="openEditMetadataModal"
+                    >
+                        Completar Ficha
+                    </button>
+                    <button
+                        type="button"
+                        class="rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition-colors"
+                        @click="markFichaCompleteWithoutVehicle"
+                    >
+                        Marcar Completa (Sin vehículo)
                     </button>
                 </div>
             </div>
@@ -787,7 +993,7 @@ const alignmentValues = ref({
                     />
 
                     <button
-                        v-if="isEditable"
+                        v-if="canEditMetadata"
                         type="button"
                         :disabled="uploadingPhoto"
                         class="inline-flex items-center gap-2 rounded-xl bg-neutral-900 px-4 py-2 text-xs font-semibold text-white hover:bg-black disabled:opacity-50 transition-colors"
@@ -871,7 +1077,7 @@ const alignmentValues = ref({
 
                         <!-- Delete Button Overlay -->
                         <button
-                            v-if="isEditable"
+                            v-if="canEditMetadata"
                             type="button"
                             class="absolute top-2 right-2 rounded-lg bg-red-600/90 p-1.5 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-700"
                             title="Eliminar foto"
@@ -897,7 +1103,7 @@ const alignmentValues = ref({
                         Sube fotos de la pantalla de alineadora, desgaste o vehículo para respaldo y trazabilidad técnica.
                     </p>
                     <button
-                        v-if="isEditable"
+                        v-if="canEditMetadata"
                         type="button"
                         class="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[#221BE7] bg-white px-3 py-1.5 text-xs font-semibold text-[#221BE7] hover:bg-[#221BE7]/5"
                         @click="triggerPhotoUpload"
@@ -1322,5 +1528,202 @@ const alignmentValues = ref({
                 </div>
             </div>
         </Modal>
+
+        <!-- ========================================== -->
+        <!-- EDIT WORK ORDER METADATA MODAL -->
+        <!-- ========================================== -->
+        <Modal :show="isEditMetadataModalOpen" title="Editar Ficha de Orden de Trabajo" max-width="2xl" @close="isEditMetadataModalOpen = false">
+            <form @submit.prevent="submitEditMetadata" class="space-y-4">
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <!-- Vehículo -->
+                    <div class="sm:col-span-2">
+                        <div class="flex items-center justify-between mb-1">
+                            <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
+                                Vehículo / Chapa <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
+                            </label>
+                            <button
+                                type="button"
+                                class="inline-flex items-center gap-1 text-xs font-bold text-[#221BE7] hover:underline"
+                                @click="isQuickRegisterModalOpen = true"
+                            >
+                                <AppIcon name="plus" class-name="h-3.5 w-3.5" />
+                                <span>Alta Rápida Cliente y Vehículo</span>
+                            </button>
+                        </div>
+                        <select
+                            v-model="metadataForm.vehiculo_id"
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                            @change="onMetadataVehiculoChange"
+                        >
+                            <option value="">-- Sin vehículo asignado --</option>
+                            <option
+                                v-for="v in localVehiculos"
+                                :key="v.id"
+                                :value="v.id"
+                            >
+                                {{ v.patente }} — {{ v.modelo }} ({{ v.cliente?.nombre_razon_social || 'Sin dueño' }})
+                            </option>
+                        </select>
+                        <p v-if="selectedMetadataVehiculo?.mecanico_nombre || selectedMetadataVehiculo?.mecanico" class="mt-1 text-[11px] text-[#221BE7] font-semibold">
+                            Mecánico asociado al vehículo: {{ selectedMetadataVehiculo.mecanico_nombre || selectedMetadataVehiculo.mecanico?.nombre_razon_social }}
+                        </p>
+                        <p v-if="metadataForm.errors.vehiculo_id" class="mt-1 text-xs text-red-600">
+                            {{ metadataForm.errors.vehiculo_id }}
+                        </p>
+                    </div>
+
+                    <!-- Cliente Titular -->
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A] mb-1">
+                            Cliente Titular
+                        </label>
+                        <select
+                            v-model="metadataForm.cliente_id"
+                            :disabled="!puedeCambiarCliente"
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:bg-white disabled:opacity-60"
+                        >
+                            <option value="">-- Sin cliente --</option>
+                            <option
+                                v-for="c in localClientes"
+                                :key="c.id"
+                                :value="c.id"
+                            >
+                                {{ c.nombre_razon_social }} {{ c.ruc_ci ? `(${c.ruc_ci})` : '' }}
+                            </option>
+                        </select>
+                        <p v-if="!puedeCambiarCliente" class="mt-1 text-[11px] text-amber-700">
+                            Cliente bloqueado porque la orden ya está facturada o acumulada en cuenta corriente.
+                        </p>
+                        <p v-if="metadataForm.errors.cliente_id" class="mt-1 text-xs text-red-600">
+                            {{ metadataForm.errors.cliente_id }}
+                        </p>
+                    </div>
+
+                    <!-- Técnico Principal -->
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A] mb-1">
+                            Técnico Responsable
+                        </label>
+                        <select
+                            v-model="metadataForm.tecnico_principal_id"
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:bg-white"
+                        >
+                            <option value="">-- Sin técnico asignado --</option>
+                            <option
+                                v-for="t in tecnicos"
+                                :key="t.id"
+                                :value="t.id"
+                            >
+                                {{ t.nombre_completo }} ({{ t.cargo }})
+                            </option>
+                        </select>
+                        <p v-if="metadataForm.errors.tecnico_principal_id" class="mt-1 text-xs text-red-600">
+                            {{ metadataForm.errors.tecnico_principal_id }}
+                        </p>
+                    </div>
+
+                    <!-- Kilometraje de Ingreso -->
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A] mb-1">
+                            Kilometraje de Ingreso (Km)
+                        </label>
+                        <input
+                            v-model="metadataForm.kilometraje_ingreso"
+                            type="number"
+                            min="0"
+                            placeholder="Ej: 125000"
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:bg-white"
+                        />
+                    </div>
+
+                    <!-- Diagnóstico / Trabajo Realizado -->
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A] mb-1">
+                            Trabajo Realizado / Diagnóstico
+                        </label>
+                        <input
+                            v-model="metadataForm.trabajo_realizado"
+                            type="text"
+                            placeholder="Detalle breve del servicio ejecutado..."
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:bg-white"
+                        />
+                    </div>
+
+                    <!-- Observaciones -->
+                    <div class="sm:col-span-2">
+                        <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A] mb-1">
+                            Observaciones
+                        </label>
+                        <textarea
+                            v-model="metadataForm.observaciones"
+                            rows="2"
+                            placeholder="Notas adicionales, mecánico externo, aclaraciones..."
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] p-3 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:bg-white"
+                        ></textarea>
+                    </div>
+                </div>
+
+                <!-- Asignación de técnico ejecutor por servicio (para comisiones) -->
+                <div v-if="metadataForm.item_tecnicos.length > 0" class="rounded-xl border border-[#E5E5E5] bg-[#F5F5F5]/60 p-3.5 space-y-2.5">
+                    <p class="text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
+                        Técnico Ejecutor por Servicio (Comisiones)
+                    </p>
+                    <div
+                        v-for="itemTec in metadataForm.item_tecnicos"
+                        :key="itemTec.id"
+                        class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-white border border-[#E5E5E5] px-3 py-2"
+                    >
+                        <span class="text-xs font-medium text-[#1A1A1A]">{{ itemTec.descripcion }}</span>
+                        <select
+                            v-model="itemTec.tecnico_ejecutor_id"
+                            class="rounded-lg border border-[#E5E5E5] bg-[#F5F5F5] px-2.5 py-1.5 text-xs text-[#1A1A1A] focus:border-[#221BE7] focus:bg-white"
+                        >
+                            <option value="">-- Sin técnico --</option>
+                            <option v-for="t in tecnicos" :key="t.id" :value="t.id">
+                                {{ t.nombre_completo }}
+                            </option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Checkbox marcar ficha completa -->
+                <label class="flex items-center gap-2 rounded-xl border border-[#E5E5E5] bg-[#F5F5F5]/60 px-3.5 py-2.5 text-xs font-medium text-[#1A1A1A] cursor-pointer">
+                    <input
+                        v-model="metadataForm.marcar_ficha_completa"
+                        type="checkbox"
+                        class="h-4 w-4 rounded border-[#E5E5E5] text-[#221BE7] focus:ring-[#221BE7]"
+                    />
+                    <span>Marcar ficha como completa (quitar aviso de notificaciones pendientes)</span>
+                </label>
+
+                <div class="flex items-center justify-end gap-3 pt-2 border-t border-[#E5E5E5]">
+                    <button
+                        type="button"
+                        class="rounded-xl border border-[#E5E5E5] bg-white px-4 py-2 text-xs font-semibold text-[#1A1A1A]"
+                        @click="isEditMetadataModalOpen = false"
+                    >
+                        Cancelar
+                    </button>
+                    <button
+                        type="submit"
+                        :disabled="metadataForm.processing"
+                        class="inline-flex items-center gap-2 rounded-xl bg-[#221BE7] px-5 py-2 text-xs font-bold text-white hover:bg-[#1b15be] disabled:opacity-50"
+                    >
+                        <AppIcon name="check" class-name="h-4 w-4" />
+                        <span>{{ metadataForm.processing ? 'Guardando...' : 'Guardar Ficha' }}</span>
+                    </button>
+                </div>
+            </form>
+        </Modal>
+
+        <QuickClientVehicleModal
+            :show="isQuickRegisterModalOpen"
+            :clientes="localClientes"
+            :mecanicos="mecanicos"
+            :marcas="marcas"
+            :initial-cliente-id="metadataForm.cliente_id"
+            @close="isQuickRegisterModalOpen = false"
+            @created="handleQuickRegisterCreated"
+        />
     </AppLayout>
 </template>

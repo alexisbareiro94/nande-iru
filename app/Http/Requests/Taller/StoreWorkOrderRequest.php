@@ -17,6 +17,9 @@ class StoreWorkOrderRequest extends FormRequest
         if ($this->cliente_id === 'null' || $this->cliente_id === '') {
             $merge['cliente_id'] = null;
         }
+        if ($this->vehiculo_id === 'null' || $this->vehiculo_id === '') {
+            $merge['vehiculo_id'] = null;
+        }
         if ($this->tecnico_principal_id === 'null' || $this->tecnico_principal_id === '') {
             $merge['tecnico_principal_id'] = null;
         }
@@ -41,7 +44,7 @@ class StoreWorkOrderRequest extends FormRequest
     {
         return [
             'cliente_id' => ['nullable', 'integer', 'exists:clientes,id'],
-            'vehiculo_id' => ['required', 'integer', 'exists:vehiculos,id'],
+            'vehiculo_id' => ['nullable', 'integer', 'exists:vehiculos,id'],
             'tecnico_principal_id' => ['nullable', 'integer', 'exists:empleados,id'],
             'vendedor_id' => ['nullable', 'integer', 'exists:empleados,id'],
             'kilometraje_ingreso' => ['nullable', 'integer', 'min:0'],

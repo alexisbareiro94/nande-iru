@@ -27,6 +27,7 @@ class OrdenTrabajo extends Model
         'trabajo_realizado',
         'valores_alineacion',
         'checklist_recepcion',
+        'requiere_completar_ficha',
         'fecha_ingreso',
         'fecha_finalizacion',
     ];
@@ -39,6 +40,7 @@ class OrdenTrabajo extends Model
         return [
             'valores_alineacion' => 'array',
             'checklist_recepcion' => 'array',
+            'requiere_completar_ficha' => 'boolean',
             'fecha_ingreso' => 'datetime',
             'fecha_finalizacion' => 'datetime',
             'proximo_servicio_fecha' => 'date',

@@ -139,6 +139,11 @@ Route::middleware(['auth', 'tenant'])->group(function (): void {
         Route::post('taller/registro-rapido', [WorkOrderController::class, 'quickRegisterClientVehicle'])->name('taller.registro-rapido');
     });
 
+    // Edición de ficha operativa de OT (asignar vehículo, cliente, mecánico, técnico, observaciones)
+    Route::middleware('role:admin,jefe_taller,cajero')->group(function (): void {
+        Route::put('taller/{orden}/ficha', [WorkOrderController::class, 'updateMetadata'])->name('taller.ficha.update')->whereNumber('orden');
+    });
+
     // Fase 4: Taller y Órdenes de Trabajo (Core Operativo con Multifotos y Voucher Imprimible)
     Route::get('taller', [WorkOrderController::class, 'index'])->name('taller.index');
     Route::get('taller/{orden}', [WorkOrderController::class, 'show'])->name('taller.show')->whereNumber('orden');

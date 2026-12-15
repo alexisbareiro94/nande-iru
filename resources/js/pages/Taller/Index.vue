@@ -14,17 +14,20 @@ const props = defineProps<{
     filters: {
         search?: string;
         estado?: string;
+        pendientes_ficha?: boolean;
     };
     stats: {
         total_en_proceso: number;
         total_finalizada_taller: number;
         total_completadas_hoy: number;
+        total_pendientes_ficha?: number;
     };
     estados: Array<{ value: string; label: string }>;
 }>();
 
 const search = ref(props.filters.search || '');
 const selectedEstado = ref(props.filters.estado || '');
+const onlyPendingFicha = ref(Boolean(props.filters.pendientes_ficha));
 
 let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -34,6 +37,7 @@ const applyFilters = () => {
         {
             search: search.value || undefined,
             estado: selectedEstado.value || undefined,
+            pendientes_ficha: onlyPendingFicha.value ? 1 : undefined,
         },
         {
             preserveState: true,
@@ -180,9 +184,9 @@ const getStatusBadge = (estado: string) => {
             </div>
 
             <!-- Filters Bar -->
-            <div class="rounded-xl border border-[#E5E5E5] bg-white p-4">
+            <div class="rounded-xl border border-[#E5E5E5] bg-white p-4 space-y-3">
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-12">
-                    <div class="sm:col-span-8">
+                    <div class="sm:col-span-6">
                         <div class="relative">
                             <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-[#757575]">
                                 <AppIcon name="search" class-name="h-4 w-4" />
@@ -197,7 +201,7 @@ const getStatusBadge = (estado: string) => {
                         </div>
                     </div>
 
-                    <div class="sm:col-span-4">
+                    <div class="sm:col-span-3">
                         <select
                             v-model="selectedEstado"
                             class="w-full rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
@@ -212,6 +216,20 @@ const getStatusBadge = (estado: string) => {
                                 {{ est.label }}
                             </option>
                         </select>
+                    </div>
+
+                    <div class="sm:col-span-3 flex items-center">
+                        <button
+                            type="button"
+                            class="w-full inline-flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition-colors"
+                            :class="onlyPendingFicha
+                                ? 'border-amber-400 bg-amber-50 text-amber-800'
+                                : 'border-[#E5E5E5] bg-[#F5F5F5] text-[#1A1A1A] hover:bg-white'"
+                            @click="onlyPendingFicha = !onlyPendingFicha; applyFilters()"
+                        >
+                            <AppIcon name="alert-circle" class-name="h-4 w-4" />
+                            <span>Pendientes de ficha ({{ stats.total_pendientes_ficha || 0 }})</span>
+                        </button>
                     </div>
                 </div>
             </div>
@@ -240,7 +258,13 @@ const getStatusBadge = (estado: string) => {
                                 class="hover:bg-[#F5F5F5]/60 transition-colors"
                             >
                                 <td class="whitespace-nowrap px-5 py-4 font-mono font-bold text-[#221BE7]">
-                                    {{ orden.numero_orden }}
+                                    <div>{{ orden.numero_orden }}</div>
+                                    <span
+                                        v-if="orden.orden_trabajo?.requiere_completar_ficha"
+                                        class="mt-1 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-sans font-bold text-amber-800 border border-amber-200"
+                                    >
+                                        Completar ficha
+                                    </span>
                                 </td>
                                 <td class="whitespace-nowrap px-5 py-4 text-xs text-[#757575]">
                                     {{ formatDate(orden.fecha_emision) }}
@@ -255,11 +279,11 @@ const getStatusBadge = (estado: string) => {
                                         >
                                             <span>{{ orden.vehiculo.patente }}</span>
                                         </Link>
-                                        <span v-else class="rounded bg-black px-2 py-0.5 text-xs font-mono font-bold uppercase tracking-wider text-white">
-                                            S/D
+                                        <span v-else class="rounded bg-neutral-200 px-2 py-0.5 text-xs font-mono font-bold uppercase tracking-wider text-neutral-700">
+                                            S/V
                                         </span>
                                         <span class="font-medium text-[#1A1A1A]">
-                                            {{ orden.vehiculo?.modelo || '-' }}
+                                            {{ orden.vehiculo?.modelo || 'Sin vehículo' }}
                                         </span>
                                     </div>
                                     <div v-if="orden.vehiculo?.medida_cubierta_habitual" class="text-[11px] text-[#757575] mt-0.5">

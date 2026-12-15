@@ -358,7 +358,7 @@ export interface OrdenTrabajo {
     id: number;
     tenant_id: number;
     orden_id: number;
-    vehiculo_id: number;
+    vehiculo_id: number | null;
     tecnico_principal_id: number | null;
     kilometraje_ingreso: number | null;
     proximo_servicio_km: number | null;
@@ -367,6 +367,7 @@ export interface OrdenTrabajo {
     trabajo_realizado: string | null;
     valores_alineacion: Record<string, unknown> | null;
     checklist_recepcion?: ChecklistRecepcion | null;
+    requiere_completar_ficha?: boolean;
     fecha_ingreso: string;
     fecha_finalizacion: string | null;
     tecnico_principal?: Empleado;

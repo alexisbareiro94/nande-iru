@@ -150,118 +150,125 @@ const submit = () => {
                 <span>{{ serverErrorMessage }}</span>
             </div>
 
-            <form @submit.prevent="submit" class="space-y-6">
-                <!-- 1. Customer Section -->
-                <div class="rounded-xl border border-[#E5E5E5] bg-[#F5F5F5]/40 p-4 space-y-4">
-                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-[#E5E5E5] pb-3">
-                        <div class="flex items-center gap-2">
-                            <AppIcon name="user" class-name="h-4 w-4 text-[#221BE7]" />
-                            <h4 class="text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
-                                1. Datos del Cliente / Propietario
-                            </h4>
-                        </div>
-
-                        <!-- Segmented Mode Toggle -->
-                        <div class="inline-flex rounded-lg border border-[#E5E5E5] bg-white p-0.5 text-xs">
-                            <button
-                                type="button"
-                                class="rounded-md px-2.5 py-1 font-medium transition-colors"
-                                :class="clienteModo === 'nuevo' ? 'bg-[#221BE7] text-white shadow-sm' : 'text-[#757575] hover:text-[#1A1A1A]'"
-                                @click="clienteModo = 'nuevo'"
-                            >
-                                + Nuevo Cliente
-                            </button>
-                            <button
-                                type="button"
-                                class="rounded-md px-2.5 py-1 font-medium transition-colors"
-                                :class="clienteModo === 'existente' ? 'bg-[#221BE7] text-white shadow-sm' : 'text-[#757575] hover:text-[#1A1A1A]'"
-                                @click="clienteModo = 'existente'"
-                            >
-                                Cliente Ya Registrado
-                            </button>
-                        </div>
+            <form @submit.prevent="submit" class="space-y-4">
+                <!-- Personas Asociadas -->
+                <div class="rounded-xl border border-[#E5E5E5] bg-[#F5F5F5] p-4 space-y-4">
+                    <div class="flex items-center gap-2 border-b border-[#E5E5E5] pb-2">
+                        <AppIcon name="users" class-name="h-4 w-4 text-[#221BE7]" />
+                        <span class="text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
+                            Personas Asociadas al Vehículo
+                        </span>
                     </div>
 
-                    <!-- Mode: Existing Client Selector -->
-                    <div v-if="clienteModo === 'existente'">
-                        <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
-                            Seleccionar Cliente Existente <span class="text-red-500">*</span>
-                        </label>
-                        <select
-                            v-model="http.cliente_id"
-                            class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
-                            :class="{ 'border-red-500': http.errors.cliente_id }"
-                        >
-                            <option value="">-- Seleccionar de la cartera de clientes --</option>
-                            <option
-                                v-for="c in clientes"
-                                :key="c.id"
-                                :value="c.id"
-                            >
-                                {{ c.nombre_razon_social }} (RUC/CI: {{ c.ruc_ci || 'S/D' }})
-                            </option>
-                        </select>
-                        <p v-if="http.errors.cliente_id" class="mt-1 text-xs text-red-600">
-                            {{ http.errors.cliente_id }}
-                        </p>
-                    </div>
-
-                    <!-- Mode: New Client Inputs -->
-                    <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <div class="sm:col-span-2">
-                            <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
-                                Nombre Completo o Razón Social <span class="text-red-500">*</span>
+                    <!-- Dueño / Cliente Titular -->
+                    <div class="space-y-3">
+                        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                            <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider">
+                                1. Cliente Propietario / Dueño *
                             </label>
-                            <input
-                                v-model="http.nombre_razon_social"
-                                type="text"
-                                placeholder="Ej: Juan Carlos Pérez o Transporte San Blas S.A."
-                                class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
-                                :class="{ 'border-red-500': http.errors.nombre_razon_social }"
-                            />
-                            <p v-if="http.errors.nombre_razon_social" class="mt-1 text-xs text-red-600">
-                                {{ http.errors.nombre_razon_social }}
+
+                            <!-- Segmented Mode Toggle -->
+                            <div class="inline-flex rounded-lg border border-[#E5E5E5] bg-white p-0.5 text-xs self-start sm:self-auto">
+                                <button
+                                    type="button"
+                                    class="rounded-md px-2.5 py-1 font-medium transition-colors"
+                                    :class="clienteModo === 'nuevo' ? 'bg-[#221BE7] text-white shadow-sm' : 'text-[#757575] hover:text-[#1A1A1A]'"
+                                    @click="clienteModo = 'nuevo'"
+                                >
+                                    + Nuevo Cliente
+                                </button>
+                                <button
+                                    type="button"
+                                    class="rounded-md px-2.5 py-1 font-medium transition-colors"
+                                    :class="clienteModo === 'existente' ? 'bg-[#221BE7] text-white shadow-sm' : 'text-[#757575] hover:text-[#1A1A1A]'"
+                                    @click="clienteModo = 'existente'"
+                                >
+                                    Cliente Ya Registrado
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Mode: Existing Client Selector -->
+                        <div v-if="clienteModo === 'existente'">
+                            <select
+                                v-model="http.cliente_id"
+                                class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                                :class="{ 'border-red-500': http.errors.cliente_id }"
+                            >
+                                <option value="">Seleccione el cliente propietario...</option>
+                                <option
+                                    v-for="c in clientes"
+                                    :key="c.id"
+                                    :value="c.id"
+                                >
+                                    {{ c.nombre_razon_social }} {{ c.ruc_ci ? `(${c.ruc_ci})` : '' }}
+                                </option>
+                            </select>
+                            <p class="mt-1 text-[11px] text-[#757575]">
+                                Titular legal del vehículo
+                            </p>
+                            <p v-if="http.errors.cliente_id" class="mt-1 text-xs text-red-600">
+                                {{ http.errors.cliente_id }}
                             </p>
                         </div>
 
-                        <div>
-                            <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
-                                RUC o Cédula de Identidad <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
-                            </label>
-                            <input
-                                v-model="http.ruc_ci"
-                                type="text"
-                                placeholder="Ej: 4567890-1 o 3456789"
-                                class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
-                                :class="{ 'border-red-500': http.errors.ruc_ci }"
-                            />
-                            <p v-if="http.errors.ruc_ci" class="mt-1 text-xs text-red-600">
-                                {{ http.errors.ruc_ci }}
-                            </p>
-                        </div>
+                        <!-- Mode: New Client Inputs -->
+                        <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div class="sm:col-span-2">
+                                <label class="block text-xs font-semibold text-[#757575] uppercase tracking-wider mb-1">
+                                    Nombre Completo o Razón Social *
+                                </label>
+                                <input
+                                    v-model="http.nombre_razon_social"
+                                    type="text"
+                                    placeholder="Ej: Juan Carlos Pérez o Transporte San Blas S.A."
+                                    class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                                    :class="{ 'border-red-500': http.errors.nombre_razon_social }"
+                                />
+                                <p v-if="http.errors.nombre_razon_social" class="mt-1 text-xs text-red-600">
+                                    {{ http.errors.nombre_razon_social }}
+                                </p>
+                            </div>
 
-                        <div>
-                            <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
-                                Teléfono / WhatsApp <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
-                            </label>
-                            <input
-                                v-model="http.telefono"
-                                type="text"
-                                placeholder="Ej: 0981 123 456"
-                                class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
-                                :class="{ 'border-red-500': http.errors.telefono }"
-                            />
-                            <p v-if="http.errors.telefono" class="mt-1 text-xs text-red-600">
-                                {{ http.errors.telefono }}
-                            </p>
+                            <div>
+                                <label class="block text-xs font-semibold text-[#757575] uppercase tracking-wider mb-1">
+                                    RUC o Cédula de Identidad
+                                </label>
+                                <input
+                                    v-model="http.ruc_ci"
+                                    type="text"
+                                    placeholder="Ej: 4567890-1 o 3456789"
+                                    class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3 py-1.5 text-xs text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                                    :class="{ 'border-red-500': http.errors.ruc_ci }"
+                                />
+                                <p v-if="http.errors.ruc_ci" class="mt-1 text-xs text-red-600">
+                                    {{ http.errors.ruc_ci }}
+                                </p>
+                            </div>
+
+                            <div>
+                                <label class="block text-xs font-semibold text-[#757575] uppercase tracking-wider mb-1">
+                                    Teléfono / WhatsApp
+                                </label>
+                                <input
+                                    v-model="http.telefono"
+                                    type="text"
+                                    placeholder="Ej: 0981 123 456"
+                                    class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3 py-1.5 text-xs text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                                    :class="{ 'border-red-500': http.errors.telefono }"
+                                />
+                                <p v-if="http.errors.telefono" class="mt-1 text-xs text-red-600">
+                                    {{ http.errors.telefono }}
+                                </p>
+                            </div>
                         </div>
                     </div>
 
-                    <!-- Mecánico o Taller Externo (igual al modal de vehículos) -->
-                    <div class="border-t border-[#E5E5E5] pt-4 space-y-3">
+                    <!-- Mecánico o Taller Externo -->
+                    <div class="border-t border-[#E5E5E5] pt-3 space-y-3">
                         <div>
-                            <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A] mb-1">
-                                Mecánico o Taller Externo <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
+                            <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider mb-1">
+                                2. Mecánico o Taller Externo
                             </label>
                             <select
                                 v-model="http.mecanico_id"
@@ -282,9 +289,9 @@ const submit = () => {
                             </p>
                         </div>
 
-                        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
-                                <label class="block text-xs font-semibold uppercase tracking-wider text-[#757575] mb-1">
+                                <label class="block text-xs font-semibold text-[#757575] uppercase tracking-wider mb-1">
                                     Nombre del Mecánico que lo trae
                                 </label>
                                 <input
@@ -298,9 +305,8 @@ const submit = () => {
                                     {{ http.errors.mecanico_nombre }}
                                 </p>
                             </div>
-
                             <div>
-                                <label class="block text-xs font-semibold uppercase tracking-wider text-[#757575] mb-1">
+                                <label class="block text-xs font-semibold text-[#757575] uppercase tracking-wider mb-1">
                                     Teléfono del Mecánico
                                 </label>
                                 <input
@@ -318,128 +324,148 @@ const submit = () => {
                     </div>
                 </div>
 
-                <!-- 2. Vehicle Section -->
-                <div class="rounded-xl border border-[#E5E5E5] bg-[#F5F5F5]/40 p-4 space-y-4">
-                    <div class="flex items-center gap-2 border-b border-[#E5E5E5] pb-3">
-                        <AppIcon name="car" class-name="h-4 w-4 text-[#221BE7]" />
-                        <h4 class="text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
-                            2. Datos del Rodado (Vehículo)
-                        </h4>
+                <!-- Datos Técnicos del Vehículo -->
+                <div>
+                    <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider mb-1">
+                        Chapa / Patente (Mercosur o Tradicional) *
+                    </label>
+                    <input
+                        :value="http.patente"
+                        type="text"
+                        maxlength="15"
+                        placeholder="Ej. ABC 123 o ABCD 123"
+                        class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2 text-sm uppercase font-mono font-bold text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                        :class="{ 'border-red-500': http.errors.patente }"
+                        @input="handlePatenteInput"
+                    />
+                    <p class="mt-1 text-[11px] text-[#757575]">Se guarda normalizada automáticamente en mayúsculas sin guiones.</p>
+                    <p v-if="http.errors.patente" class="mt-1 text-xs text-red-600">
+                        {{ http.errors.patente }}
+                    </p>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider mb-1">
+                            Marca de Vehículo
+                        </label>
+                        <select
+                            v-model="http.marca_id"
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                            :class="{ 'border-red-500': http.errors.marca_id }"
+                        >
+                            <option value="">Seleccione marca (Toyota, Ford, etc.)...</option>
+                            <option v-for="m in marcas" :key="m.id" :value="m.id">
+                                {{ m.nombre }}
+                            </option>
+                        </select>
+                        <p v-if="http.errors.marca_id" class="mt-1 text-xs text-red-600">
+                            {{ http.errors.marca_id }}
+                        </p>
                     </div>
 
-                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <!-- Chapa / Patente -->
-                        <div>
-                            <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
-                                Chapa / Patente <span class="text-red-500">*</span>
-                            </label>
-                            <input
-                                :value="http.patente"
-                                type="text"
-                                placeholder="Ej: ABC 123 o A123BCD"
-                                maxlength="15"
-                                class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2.5 text-sm font-mono font-bold uppercase text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
-                                :class="{ 'border-red-500': http.errors.patente }"
-                                @input="handlePatenteInput"
-                            />
-                            <p v-if="http.errors.patente" class="mt-1 text-xs text-red-600">
-                                {{ http.errors.patente }}
-                            </p>
-                        </div>
-
-                        <!-- Marca -->
-                        <div>
-                            <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
-                                Marca <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
-                            </label>
-                            <select
-                                v-model="http.marca_id"
-                                class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
-                                :class="{ 'border-red-500': http.errors.marca_id }"
-                            >
-                                <option value="">-- Sin Marca Específica --</option>
-                                <option
-                                    v-for="m in marcas"
-                                    :key="m.id"
-                                    :value="m.id"
-                                >
-                                    {{ m.nombre }}
-                                </option>
-                            </select>
-                            <p v-if="http.errors.marca_id" class="mt-1 text-xs text-red-600">
-                                {{ http.errors.marca_id }}
-                            </p>
-                        </div>
-
-                        <!-- Modelo -->
-                        <div>
-                            <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
-                                Modelo <span class="text-red-500">*</span>
-                            </label>
-                            <input
-                                v-model="http.modelo"
-                                type="text"
-                                placeholder="Ej: Hilux 4x4, Corolla, Gol, S10..."
-                                class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
-                                :class="{ 'border-red-500': http.errors.modelo }"
-                            />
-                            <p v-if="http.errors.modelo" class="mt-1 text-xs text-red-600">
-                                {{ http.errors.modelo }}
-                            </p>
-                        </div>
-
-                        <!-- Color -->
-                        <div>
-                            <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
-                                Color <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
-                            </label>
-                            <input
-                                v-model="http.color"
-                                type="text"
-                                placeholder="Ej: Blanco, Gris Plata, Negro..."
-                                class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
-                                :class="{ 'border-red-500': http.errors.color }"
-                            />
-                            <p v-if="http.errors.color" class="mt-1 text-xs text-red-600">
-                                {{ http.errors.color }}
-                            </p>
-                        </div>
-
-                        <!-- Kilometraje Actual -->
-                        <div>
-                            <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
-                                Kilometraje Actual (Odómetro) <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
-                            </label>
-                            <input
-                                v-model="http.kilometraje_actual"
-                                type="number"
-                                min="0"
-                                placeholder="Ej: 125000"
-                                class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
-                                :class="{ 'border-red-500': http.errors.kilometraje_actual }"
-                            />
-                            <p v-if="http.errors.kilometraje_actual" class="mt-1 text-xs text-red-600">
-                                {{ http.errors.kilometraje_actual }}
-                            </p>
-                        </div>
-
-                        <!-- Medida habitual de cubierta -->
-                        <div>
-                            <label class="block text-xs font-bold uppercase tracking-wider text-[#1A1A1A]">
-                                Medida Cubierta Habitual <span class="text-xs font-normal text-[#757575] normal-case">(Opcional)</span>
-                            </label>
-                            <input
-                                v-model="http.medida_cubierta_habitual"
-                                type="text"
-                                placeholder="Ej: 265/65 R17 o 185/65 R15"
-                                class="mt-1.5 w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
-                                :class="{ 'border-red-500': http.errors.medida_cubierta_habitual }"
-                            />
-                            <p v-if="http.errors.medida_cubierta_habitual" class="mt-1 text-xs text-red-600">
-                                {{ http.errors.medida_cubierta_habitual }}
-                            </p>
-                        </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider mb-1">
+                            Modelo *
+                        </label>
+                        <input
+                            v-model="http.modelo"
+                            type="text"
+                            placeholder="Ej. Hilux D/C 4x4 o Onix"
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                            :class="{ 'border-red-500': http.errors.modelo }"
+                        />
+                        <p v-if="http.errors.modelo" class="mt-1 text-xs text-red-600">
+                            {{ http.errors.modelo }}
+                        </p>
                     </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider mb-1">
+                            Año
+                        </label>
+                        <input
+                            v-model.number="http.anio"
+                            type="number"
+                            min="1950"
+                            :max="new Date().getFullYear() + 1"
+                            placeholder="Ej. 2022"
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                            :class="{ 'border-red-500': http.errors.anio }"
+                        />
+                        <p v-if="http.errors.anio" class="mt-1 text-xs text-red-600">
+                            {{ http.errors.anio }}
+                        </p>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider mb-1">
+                            Color
+                        </label>
+                        <input
+                            v-model="http.color"
+                            type="text"
+                            placeholder="Ej. Gris plata"
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                            :class="{ 'border-red-500': http.errors.color }"
+                        />
+                        <p v-if="http.errors.color" class="mt-1 text-xs text-red-600">
+                            {{ http.errors.color }}
+                        </p>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider mb-1">
+                            Medida Habitual Cubiertas
+                        </label>
+                        <input
+                            v-model="http.medida_cubierta_habitual"
+                            type="text"
+                            placeholder="Ej. 265/70 R16"
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2 text-sm font-mono text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                            :class="{ 'border-red-500': http.errors.medida_cubierta_habitual }"
+                        />
+                        <p v-if="http.errors.medida_cubierta_habitual" class="mt-1 text-xs text-red-600">
+                            {{ http.errors.medida_cubierta_habitual }}
+                        </p>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider mb-1">
+                            Kilometraje Actual
+                        </label>
+                        <input
+                            v-model.number="http.kilometraje_actual"
+                            type="number"
+                            min="0"
+                            placeholder="Ej. 120000"
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                            :class="{ 'border-red-500': http.errors.kilometraje_actual }"
+                        />
+                        <p v-if="http.errors.kilometraje_actual" class="mt-1 text-xs text-red-600">
+                            {{ http.errors.kilometraje_actual }}
+                        </p>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-[#1A1A1A] uppercase tracking-wider mb-1">
+                        Observaciones
+                    </label>
+                    <textarea
+                        v-model="http.observaciones"
+                        rows="2"
+                        placeholder="Nro. de móvil, notas de tren delantero, especificaciones..."
+                        class="w-full rounded-xl border border-[#E5E5E5] bg-white px-3.5 py-2 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                        :class="{ 'border-red-500': http.errors.observaciones }"
+                    />
+                    <p v-if="http.errors.observaciones" class="mt-1 text-xs text-red-600">
+                        {{ http.errors.observaciones }}
+                    </p>
                 </div>
 
                 <!-- Footer Actions -->

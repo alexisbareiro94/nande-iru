@@ -81,6 +81,7 @@ class AuditoriaController extends Controller
             ['label' => 'Órdenes de Trabajo', 'value' => 'Orden'],
             ['label' => 'Facturas', 'value' => 'Factura'],
             ['label' => 'Cobros de Caja', 'value' => 'Cobro'],
+            ['label' => 'Movimientos de Caja', 'value' => 'MovimientoCaja'],
             ['label' => 'Sesiones de Caja', 'value' => 'SesionCaja'],
             ['label' => 'Productos', 'value' => 'Producto'],
             ['label' => 'Compras', 'value' => 'Compra'],

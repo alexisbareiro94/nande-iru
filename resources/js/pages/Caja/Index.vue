@@ -5,6 +5,7 @@ import { cancelSale, destroySaleWithoutTrace } from '@/actions/App/Http/Controll
 import { accumulateToClient } from '@/actions/App/Http/Controllers/FacturacionController';
 import { matchesSearch } from '@/lib/utils';
 import ClientBillingSelector, { type BillingClientOption } from '../../components/Facturacion/ClientBillingSelector.vue';
+import MovementDetailsModal from '../../components/Caja/MovementDetailsModal.vue';
 import AppIcon from '../../components/ui/AppIcon.vue';
 import Modal from '../../components/ui/Modal.vue';
 import { usePermissions } from '../../composables/usePermissions';
@@ -15,6 +16,7 @@ import type {
     Cliente,
     Cobro,
     MovimientoCaja,
+    MovimientoCajaItemResumen,
     Orden,
     Producto,
     ProximaFactura,
@@ -1184,6 +1186,130 @@ const submitDeleteSaleWithoutTrace = () => {
         },
     });
 };
+
+// =========================================================
+// MOVIMIENTOS DE CAJA: FILTROS, HOVER DE ÍTEMS Y DETALLES
+// =========================================================
+const searchMovimientos = ref('');
+const soloSesionActualMovimientos = ref(Boolean(props.sesionActiva));
+const selectedSesionFiltroId = ref<number | null>(null);
+
+const selectedSesionFiltroInfo = computed(() => {
+    if (selectedSesionFiltroId.value === null) return null;
+    return props.historialSesiones.find(s => Number(s.id) === Number(selectedSesionFiltroId.value)) || null;
+});
+
+const filteredMovimientos = computed(() => {
+    let lista = props.movimientosRecientes;
+
+    if (selectedSesionFiltroId.value !== null) {
+        lista = lista.filter(m => Number(m.sesion_caja_id) === Number(selectedSesionFiltroId.value));
+    } else if (soloSesionActualMovimientos.value && props.sesionActiva) {
+        lista = lista.filter(m => Number(m.sesion_caja_id) === Number(props.sesionActiva!.id));
+    }
+
+    if (!searchMovimientos.value.trim()) {
+        return lista;
+    }
+
+    return lista.filter(m => {
+        const itemsText = (m.cobro_referencia?.items || []).map(i => i.descripcion).join(' ');
+        const ordenesText = (m.cobro_referencia?.numeros_orden || []).join(' ');
+        return matchesSearch(
+            searchMovimientos.value,
+            m.concepto,
+            m.categoria_movimiento.replace(/_/g, ' '),
+            m.cobro_referencia?.numero_recibo,
+            m.cobro_referencia?.cliente_nombre,
+            ordenesText,
+            itemsText,
+        );
+    });
+});
+
+const formatItemsSummary = (items: MovimientoCajaItemResumen[] | undefined): string => {
+    if (!items || items.length === 0) return '';
+    const preview = items
+        .slice(0, 2)
+        .map(item => `${Number(item.cantidad)}x ${item.descripcion}`)
+        .join(', ');
+    if (items.length > 2) {
+        return `${preview} (+${items.length - 2} más)`;
+    }
+    return preview;
+};
+
+const activeHoverPopover = ref<{
+    movId: number;
+    recibo: string;
+    items: MovimientoCajaItemResumen[];
+    top: number;
+    left: number;
+} | null>(null);
+
+const showItemsPopover = (event: MouseEvent, mov: MovimientoCaja) => {
+    const items = mov.cobro_referencia?.items;
+    if (!items || items.length === 0) return;
+
+    const target = event.currentTarget as HTMLElement | null;
+    if (!target) return;
+
+    const rect = target.getBoundingClientRect();
+    const estimatedHeight = Math.min(260, 56 + items.length * 32);
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const top = spaceBelow >= estimatedHeight + 12 ? rect.bottom + 6 : Math.max(12, rect.top - estimatedHeight - 6);
+    const left = Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - 360));
+
+    activeHoverPopover.value = {
+        movId: mov.id,
+        recibo: mov.cobro_referencia?.numero_recibo || '',
+        items,
+        top,
+        left,
+    };
+};
+
+const hideItemsPopover = () => {
+    activeHoverPopover.value = null;
+};
+
+const toggleItemsPopover = (event: MouseEvent, mov: MovimientoCaja) => {
+    if (activeHoverPopover.value?.movId === mov.id) {
+        hideItemsPopover();
+        return;
+    }
+    showItemsPopover(event, mov);
+};
+
+const isDetailsModalOpen = ref(false);
+const selectedMovimientoForDetails = ref<MovimientoCaja | null>(null);
+const selectedCobroForDetails = ref<Cobro | null>(null);
+
+const openMovementDetailsModal = (mov: MovimientoCaja) => {
+    hideItemsPopover();
+    selectedMovimientoForDetails.value = mov;
+    selectedCobroForDetails.value = null;
+    isDetailsModalOpen.value = true;
+};
+
+const openCobroDetailsModal = (cobro: Cobro) => {
+    hideItemsPopover();
+    selectedCobroForDetails.value = cobro;
+    selectedMovimientoForDetails.value = null;
+    isDetailsModalOpen.value = true;
+};
+
+const closeDetailsModal = () => {
+    isDetailsModalOpen.value = false;
+    selectedMovimientoForDetails.value = null;
+    selectedCobroForDetails.value = null;
+};
+
+const verMovimientosDeSesion = (sesionId: number) => {
+    selectedSesionFiltroId.value = sesionId;
+    soloSesionActualMovimientos.value = false;
+    activeTab.value = 'movimientos';
+};
 </script>
 
 <template>
@@ -1680,6 +1806,16 @@ const submitDeleteSaleWithoutTrace = () => {
                                     </td>
                                     <td class="whitespace-nowrap px-5 py-3.5 text-center">
                                         <div class="inline-flex items-center gap-1.5">
+                                            <button
+                                                type="button"
+                                                class="inline-flex items-center gap-1 rounded-lg border border-[#E5E5E5] bg-white px-2.5 py-1 text-xs font-semibold text-[#1A1A1A] hover:bg-[#F5F5F5] transition-colors"
+                                                title="Ver detalles de la venta"
+                                                @click="openCobroDetailsModal(cobro)"
+                                            >
+                                                <AppIcon name="eye" class-name="h-3.5 w-3.5 text-[#757575]" />
+                                                <span>Detalles</span>
+                                            </button>
+
                                             <Link
                                                 :href="`/caja/cobros/${cobro.id}/recibo`"
                                                 class="inline-flex items-center gap-1 rounded-lg border border-[#E5E5E5] px-2.5 py-1 text-xs font-semibold text-[#1A1A1A] hover:bg-[#F5F5F5] transition-colors"
@@ -1727,22 +1863,76 @@ const submitDeleteSaleWithoutTrace = () => {
 
             <!-- TAB 3: MOVIMIENTOS DE CAJA (LIBRO MAYOR) -->
             <div v-if="activeTab === 'movimientos'" class="space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div class="relative w-full sm:w-96">
+                        <AppIcon name="search" class-name="absolute left-3.5 top-3 h-4 w-4 text-[#757575]" />
+                        <input
+                            v-model="searchMovimientos"
+                            type="text"
+                            placeholder="Buscar por concepto, recibo, cliente o producto/servicio..."
+                            class="w-full rounded-xl border border-[#E5E5E5] bg-white pl-10 pr-4 py-2.5 text-sm text-[#1A1A1A] focus:border-[#221BE7] focus:outline-none focus:ring-1 focus:ring-[#221BE7]"
+                        />
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div
+                            v-if="selectedSesionFiltroId !== null"
+                            class="inline-flex items-center gap-2 rounded-xl border border-[#221BE7]/30 bg-[#221BE7]/10 px-3 py-1.5 text-xs font-semibold text-[#221BE7]"
+                        >
+                            <span>
+                                Sesión: {{ selectedSesionFiltroInfo?.caja?.nombre || `#${selectedSesionFiltroId}` }}
+                                <template v-if="selectedSesionFiltroInfo?.fecha_apertura">
+                                    ({{ formatDate(selectedSesionFiltroInfo.fecha_apertura) }})
+                                </template>
+                            </span>
+                            <button
+                                type="button"
+                                class="rounded p-0.5 hover:bg-[#221BE7]/20"
+                                title="Quitar filtro de sesión"
+                                @click="selectedSesionFiltroId = null"
+                            >
+                                <AppIcon name="x" class-name="h-3.5 w-3.5" />
+                            </button>
+                        </div>
+
+                        <div v-else-if="sesionActiva" class="inline-flex rounded-xl border border-[#E5E5E5] bg-white p-1 text-xs font-semibold">
+                            <button
+                                type="button"
+                                class="rounded-lg px-3 py-1.5 transition-colors"
+                                :class="soloSesionActualMovimientos ? 'bg-[#221BE7] text-white' : 'text-[#757575] hover:text-[#1A1A1A]'"
+                                @click="soloSesionActualMovimientos = true"
+                            >
+                                Sesión Actual
+                            </button>
+                            <button
+                                type="button"
+                                class="rounded-lg px-3 py-1.5 transition-colors"
+                                :class="!soloSesionActualMovimientos ? 'bg-[#221BE7] text-white' : 'text-[#757575] hover:text-[#1A1A1A]'"
+                                @click="soloSesionActualMovimientos = false"
+                            >
+                                Todos ({{ movimientosRecientes.length }})
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="rounded-xl border border-[#E5E5E5] bg-white shadow-sm overflow-hidden">
                     <div class="overflow-x-auto">
                         <table class="w-full text-left text-sm text-[#1A1A1A]">
                             <thead class="border-b border-[#E5E5E5] bg-[#F5F5F5] text-xs font-semibold uppercase tracking-wider text-[#757575]">
                                 <tr>
                                     <th class="px-5 py-3">Tipo</th>
-                                    <th class="px-5 py-3">Concepto / Referencia de Venta</th>
+                                    <th class="px-5 py-3">Concepto / Qué se vendió</th>
                                     <th class="px-5 py-3">Categoría</th>
                                     <th class="px-5 py-3">Medio / Devolución</th>
-                                    <th class="px-5 py-3">Hora</th>
+                                    <th class="px-5 py-3">Fecha y Hora</th>
                                     <th class="px-5 py-3 text-right">Monto</th>
+                                    <th class="px-5 py-3 text-center">Acciones</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-[#E5E5E5]">
                                 <tr
-                                    v-for="mov in movimientosRecientes"
+                                    v-for="mov in filteredMovimientos"
                                     :key="mov.id"
                                     class="hover:bg-[#F5F5F5]/60 transition-colors"
                                     :class="mov.categoria_movimiento === 'devolucion_venta' ? 'bg-red-50/30' : ''"
@@ -1757,9 +1947,9 @@ const submitDeleteSaleWithoutTrace = () => {
                                             {{ mov.tipo === 'ingreso' ? 'Ingreso' : 'Salida' }}
                                         </span>
                                     </td>
-                                    <td class="px-5 py-3 text-xs font-medium text-[#1A1A1A] space-y-1">
+                                    <td class="px-5 py-3 text-xs font-medium text-[#1A1A1A] space-y-1.5">
                                         <p>{{ mov.concepto }}</p>
-                                        <div v-if="mov.cobro_referencia" class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                        <div v-if="mov.cobro_referencia" class="flex flex-wrap items-center gap-1.5">
                                             <span class="rounded bg-[#221BE7]/10 px-2 py-0.5 font-mono text-[10px] font-bold text-[#221BE7]">
                                                 Recibo {{ mov.cobro_referencia.numero_recibo }}
                                             </span>
@@ -1777,6 +1967,19 @@ const submitDeleteSaleWithoutTrace = () => {
                                                 Ref. Dev: {{ mov.cobro_referencia.referencia_devolucion }}
                                             </span>
                                         </div>
+                                        <!-- Qué se vendió: resumen directo + hover/clic para detalle -->
+                                        <div v-if="mov.cobro_referencia?.items?.length" class="pt-0.5">
+                                            <button
+                                                type="button"
+                                                class="inline-flex max-w-md items-center gap-1.5 rounded-lg border border-[#E5E5E5] bg-[#FAFAFA] px-2.5 py-1 text-left text-[11px] font-medium text-[#1A1A1A] hover:border-[#221BE7]/40 hover:bg-[#221BE7]/[0.04] transition-colors"
+                                                @mouseenter="showItemsPopover($event, mov)"
+                                                @mouseleave="hideItemsPopover"
+                                                @click="toggleItemsPopover($event, mov)"
+                                            >
+                                                <AppIcon name="package" class-name="h-3.5 w-3.5 shrink-0 text-[#221BE7]" />
+                                                <span class="truncate">{{ formatItemsSummary(mov.cobro_referencia.items) }}</span>
+                                            </button>
+                                        </div>
                                     </td>
                                     <td class="px-5 py-3 text-xs">
                                         <span
@@ -1791,8 +1994,11 @@ const submitDeleteSaleWithoutTrace = () => {
                                     </td>
                                     <td class="px-5 py-3 text-xs text-neutral-700">
                                         <span class="font-semibold">{{ metodoPagoLabel(mov.metodo_pago) }}</span>
+                                        <span v-if="mov.sesion_caja?.caja?.nombre" class="block text-[10px] text-[#757575]">
+                                            {{ mov.sesion_caja.caja.nombre }}
+                                        </span>
                                     </td>
-                                    <td class="px-5 py-3 text-xs text-[#757575]">
+                                    <td class="whitespace-nowrap px-5 py-3 text-xs text-[#757575]">
                                         {{ formatDate(mov.created_at) }}
                                     </td>
                                     <td
@@ -1801,11 +2007,22 @@ const submitDeleteSaleWithoutTrace = () => {
                                     >
                                         {{ mov.tipo === 'ingreso' ? '+' : '-' }} {{ formatGs(mov.monto) }}
                                     </td>
+                                    <td class="whitespace-nowrap px-5 py-3 text-center">
+                                        <button
+                                            type="button"
+                                            class="inline-flex items-center gap-1 rounded-lg border border-[#E5E5E5] bg-white px-2.5 py-1 text-xs font-semibold text-[#1A1A1A] hover:bg-[#F5F5F5] transition-colors"
+                                            title="Ver detalles y editar fecha/hora (Admin)"
+                                            @click="openMovementDetailsModal(mov)"
+                                        >
+                                            <AppIcon name="eye" class-name="h-3.5 w-3.5 text-[#221BE7]" />
+                                            <span>Ver detalles</span>
+                                        </button>
+                                    </td>
                                 </tr>
 
-                                <tr v-if="movimientosRecientes.length === 0">
-                                    <td colspan="6" class="px-5 py-8 text-center text-xs text-[#757575]">
-                                        No hay movimientos asentados en esta sesión de caja.
+                                <tr v-if="filteredMovimientos.length === 0">
+                                    <td colspan="7" class="px-5 py-8 text-center text-xs text-[#757575]">
+                                        No hay movimientos de caja para el filtro seleccionado.
                                     </td>
                                 </tr>
                             </tbody>
@@ -1830,6 +2047,7 @@ const submitDeleteSaleWithoutTrace = () => {
                                     <th class="px-5 py-3 text-right">Saldo Declarado</th>
                                     <th class="px-5 py-3 text-right">Diferencia</th>
                                     <th class="px-5 py-3 text-center">Estado</th>
+                                    <th class="px-5 py-3 text-center">Acciones</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-[#E5E5E5]">
@@ -1878,6 +2096,16 @@ const submitDeleteSaleWithoutTrace = () => {
                                         >
                                             {{ ses.estado }}
                                         </span>
+                                    </td>
+                                    <td class="whitespace-nowrap px-5 py-3.5 text-center">
+                                        <button
+                                            type="button"
+                                            class="inline-flex items-center gap-1 rounded-lg border border-[#E5E5E5] bg-white px-2.5 py-1 text-xs font-semibold text-[#1A1A1A] hover:bg-[#F5F5F5] transition-colors"
+                                            @click="verMovimientosDeSesion(ses.id)"
+                                        >
+                                            <AppIcon name="eye" class-name="h-3.5 w-3.5 text-[#221BE7]" />
+                                            <span>Ver movimientos</span>
+                                        </button>
                                     </td>
                                 </tr>
                             </tbody>
@@ -4059,5 +4287,49 @@ const submitDeleteSaleWithoutTrace = () => {
                 </div>
             </div>
         </Modal>
+
+        <!-- Popover flotante de ítems vendidos al pasar el mouse o tocar -->
+        <div
+            v-if="activeHoverPopover"
+            class="pointer-events-none fixed z-50 w-80 rounded-xl border border-[#E5E5E5] bg-white p-3 shadow-lg"
+            :style="{ top: `${activeHoverPopover.top}px`, left: `${activeHoverPopover.left}px` }"
+        >
+            <div class="mb-2 flex items-center justify-between border-b border-[#E5E5E5] pb-1.5">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-[#221BE7]">
+                    Qué se vendió · {{ activeHoverPopover.recibo }}
+                </span>
+                <span class="text-[10px] font-semibold text-[#757575]">
+                    {{ activeHoverPopover.items.length }} {{ activeHoverPopover.items.length === 1 ? 'ítem' : 'ítems' }}
+                </span>
+            </div>
+            <ul class="space-y-1.5 text-xs">
+                <li
+                    v-for="(item, idx) in activeHoverPopover.items"
+                    :key="idx"
+                    class="flex items-start justify-between gap-2"
+                >
+                    <div class="min-w-0">
+                        <p class="truncate font-semibold text-[#1A1A1A]">
+                            {{ Number(item.cantidad) }}x {{ item.descripcion }}
+                        </p>
+                        <p class="text-[10px] text-[#757575]">
+                            Unit: {{ formatGs(item.precio_unitario) }}
+                        </p>
+                    </div>
+                    <span class="shrink-0 font-bold tabular-nums text-[#1A1A1A]">
+                        {{ formatGs(item.subtotal) }}
+                    </span>
+                </li>
+            </ul>
+        </div>
+
+        <!-- Modal de Detalles del Movimiento / Venta + Edición de Fecha y Hora (Admin) -->
+        <MovementDetailsModal
+            :show="isDetailsModalOpen"
+            :movimiento="selectedMovimientoForDetails"
+            :cobro="selectedCobroForDetails"
+            :is-admin="isAdmin"
+            @close="closeDetailsModal"
+        />
     </AppLayout>
 </template>

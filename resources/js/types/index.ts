@@ -616,12 +616,37 @@ export interface Cobro {
     updated_at: string;
 }
 
+export interface MovimientoCajaItemResumen {
+    descripcion: string;
+    tipo_item: string;
+    cantidad: number;
+    precio_unitario: number;
+    subtotal: number;
+}
+
 export interface MovimientoCajaCobroReferencia {
     id: number;
     numero_recibo: string;
     estado: string;
+    fecha_cobro?: string | null;
+    monto_total_cobrado?: number;
     cliente_nombre: string;
     numeros_orden: string[];
+    vehiculos?: Array<{
+        patente: string;
+        modelo: string | null;
+    }>;
+    items?: MovimientoCajaItemResumen[];
+    metodos?: Array<{
+        metodo_pago: string;
+        monto: number;
+        referencia_comprobante: string | null;
+    }>;
+    tiene_factura?: boolean;
+    facturas?: Array<{
+        numero: string;
+        estado: string;
+    }>;
     metodo_devolucion?: string | null;
     referencia_devolucion?: string | null;
 }
@@ -640,6 +665,7 @@ export interface MovimientoCaja {
     created_by: number;
     created_at: string;
     creator?: { id: number; name: string };
+    sesion_caja?: SesionCaja;
     cobro_referencia?: MovimientoCajaCobroReferencia | null;
 }
 

@@ -192,10 +192,16 @@ Route::middleware(['auth', 'tenant'])->group(function (): void {
         Route::post('caja/cobros/{cobro}/anular', [CajaController::class, 'cancelSale'])->name('caja.sales.cancel')->whereNumber('cobro');
     });
 
-    // Eliminación sin rastro de ventas (estrictamente solo Administrador)
+    // Acciones exclusivas de Administrador en Caja (eliminación sin rastro y corrección de fechas)
     Route::middleware('role:admin')->group(function (): void {
         Route::delete('caja/cobros/{cobro}/eliminar-sin-rastro', [CajaController::class, 'destroySaleWithoutTrace'])
             ->name('caja.sales.destroy-without-trace')
+            ->whereNumber('cobro');
+        Route::patch('caja/movimientos/{movimiento}/fecha', [CajaController::class, 'updateMovementDate'])
+            ->name('caja.movements.update-date')
+            ->whereNumber('movimiento');
+        Route::patch('caja/cobros/{cobro}/fecha', [CajaController::class, 'updateSaleDate'])
+            ->name('caja.sales.update-date')
             ->whereNumber('cobro');
     });
 

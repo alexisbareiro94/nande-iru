@@ -10,6 +10,7 @@ use App\Actions\Caja\DeleteSaleWithoutTraceAction;
 use App\Actions\Caja\OpenCashSessionAction;
 use App\Actions\Caja\ProcessCashRegisterPaymentAction;
 use App\Actions\Caja\RecordManualCashMovementAction;
+use App\Actions\Caja\UpdateCashMovementDateAction;
 use App\Actions\Facturacion\GetNextInvoiceNumberAction;
 use App\Actions\Taller\CreateQuickServiceAction;
 use App\Enums\EstadoOperativoOrden;
@@ -23,6 +24,7 @@ use App\Http\Requests\Caja\ManualMovementRequest;
 use App\Http\Requests\Caja\OpenCashSessionRequest;
 use App\Http\Requests\Caja\ProcessPaymentRequest;
 use App\Http\Requests\Caja\QuickServiceRequest;
+use App\Http\Requests\Caja\UpdateCashMovementDateRequest;
 use App\Models\Caja;
 use App\Models\CatalogoServicio;
 use App\Models\Cliente;
@@ -33,6 +35,7 @@ use App\Models\Producto;
 use App\Models\SesionCaja;
 use App\Models\User;
 use App\Models\Vehiculo;
+use Carbon\Carbon;
 use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -81,69 +84,143 @@ class CajaController extends Controller
             ->with([
                 'cliente:id,nombre_razon_social,ruc_ci',
                 'metodos',
-                'imputaciones.orden:id,numero_orden,total_general,estado_operativo',
+                'imputaciones.orden:id,numero_orden,vehiculo_id,total_general,estado_operativo',
+                'imputaciones.orden.vehiculo:id,patente,modelo',
+                'imputaciones.orden.items:id,orden_id,tipo_item,descripcion_historica,cantidad,precio_final_unitario,subtotal_bruto',
                 'imputaciones.factura:id,establecimiento,punto_expedicion,numero_factura,estado',
                 'sesionCaja.caja:id,nombre',
                 'creator:id,name',
                 'anulador:id,name',
             ])
+            ->orderByDesc('fecha_cobro')
             ->orderByDesc('id')
             ->take(50)
             ->get();
 
-        // Movimientos de caja de la sesión activa con referencia enriquecida a ventas/devoluciones
-        $movimientosRecientes = collect();
-        if ($sesionActiva !== null) {
-            $movimientosRecientes = $sesionActiva->movimientos()
-                ->with('creator:id,name')
-                ->orderByDesc('id')
-                ->take(50)
-                ->get();
+        // Movimientos de caja (recientes del taller + sesión solicitada si aplica) con referencia enriquecida a ventas e ítems
+        $movimientosRecientes = MovimientoCaja::where('tenant_id', $tenantId)
+            ->with([
+                'creator:id,name',
+                'sesionCaja:id,caja_id,estado,fecha_apertura,fecha_cierre',
+                'sesionCaja.caja:id,nombre',
+            ])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->take(150)
+            ->get();
 
-            $cobroIds = $movimientosRecientes
-                ->filter(fn ($mov): bool => $mov instanceof MovimientoCaja && in_array($mov->origen_type, ['cobro', Cobro::class], true) && $mov->origen_id !== null)
-                ->pluck('origen_id')
-                ->unique()
-                ->values()
-                ->all();
+        $cobroIds = $movimientosRecientes
+            ->filter(fn ($mov): bool => $mov instanceof MovimientoCaja && in_array($mov->origen_type, ['cobro', Cobro::class], true) && $mov->origen_id !== null)
+            ->pluck('origen_id')
+            ->unique()
+            ->values()
+            ->all();
 
-            if (! empty($cobroIds)) {
-                $cobrosRef = Cobro::where('tenant_id', $tenantId)
-                    ->whereIn('id', $cobroIds)
-                    ->with(['cliente:id,nombre_razon_social', 'imputaciones.orden:id,numero_orden'])
-                    ->get()
-                    ->keyBy('id');
+        if (! empty($cobroIds)) {
+            $cobrosRef = Cobro::where('tenant_id', $tenantId)
+                ->whereIn('id', $cobroIds)
+                ->with([
+                    'cliente:id,nombre_razon_social,ruc_ci',
+                    'metodos',
+                    'imputaciones.orden:id,numero_orden,vehiculo_id,total_general,estado_operativo',
+                    'imputaciones.orden.vehiculo:id,patente,modelo',
+                    'imputaciones.orden.items:id,orden_id,tipo_item,descripcion_historica,cantidad,precio_final_unitario,subtotal_bruto',
+                    'imputaciones.factura:id,establecimiento,punto_expedicion,numero_factura,estado',
+                ])
+                ->get()
+                ->keyBy('id');
 
-                $movimientosRecientes->each(function ($mov) use ($cobrosRef): void {
-                    if (! $mov instanceof MovimientoCaja || ! in_array($mov->origen_type, ['cobro', Cobro::class], true) || $mov->origen_id === null) {
-                        return;
-                    }
+            $movimientosRecientes->each(function ($mov) use ($cobrosRef): void {
+                if (! $mov instanceof MovimientoCaja || ! in_array($mov->origen_type, ['cobro', Cobro::class], true) || $mov->origen_id === null) {
+                    return;
+                }
 
-                    /** @var Cobro|null $cobroRef */
-                    $cobroRef = $cobrosRef->get($mov->origen_id);
-                    if ($cobroRef === null) {
-                        return;
-                    }
+                /** @var Cobro|null $cobroRef */
+                $cobroRef = $cobrosRef->get($mov->origen_id);
+                if ($cobroRef === null) {
+                    return;
+                }
 
-                    $metodoDev = $cobroRef->metodo_devolucion instanceof MetodoPago
-                        ? $cobroRef->metodo_devolucion->value
-                        : $cobroRef->metodo_devolucion;
+                $metodoDev = $cobroRef->metodo_devolucion instanceof MetodoPago
+                    ? $cobroRef->metodo_devolucion->value
+                    : $cobroRef->metodo_devolucion;
 
-                    $mov->setAttribute('cobro_referencia', [
-                        'id' => $cobroRef->id,
-                        'numero_recibo' => $cobroRef->numero_recibo,
-                        'estado' => $cobroRef->estado,
-                        'cliente_nombre' => $cobroRef->cliente?->nombre_razon_social ?? 'Consumidor Final',
-                        'numeros_orden' => $cobroRef->imputaciones
-                            ->map(fn ($imp) => $imp->orden?->numero_orden)
-                            ->filter()
-                            ->values()
-                            ->all(),
-                        'metodo_devolucion' => $metodoDev,
-                        'referencia_devolucion' => $cobroRef->referencia_devolucion,
-                    ]);
-                });
-            }
+                $ordenesUnicas = $cobroRef->imputaciones
+                    ->map(fn ($imp) => $imp->orden)
+                    ->filter()
+                    ->unique('id')
+                    ->values();
+
+                $items = $ordenesUnicas
+                    ->flatMap(fn ($orden) => $orden->items ?? collect())
+                    ->map(fn ($item): array => [
+                        'descripcion' => (string) $item->descripcion_historica,
+                        'tipo_item' => $item->tipo_item instanceof \BackedEnum ? (string) $item->tipo_item->value : (string) $item->tipo_item,
+                        'cantidad' => (float) $item->cantidad,
+                        'precio_unitario' => (float) $item->precio_final_unitario,
+                        'subtotal' => (float) $item->subtotal_bruto,
+                    ])
+                    ->values()
+                    ->all();
+
+                $vehiculos = $ordenesUnicas
+                    ->map(fn ($orden) => $orden->vehiculo)
+                    ->filter()
+                    ->unique('id')
+                    ->map(fn ($vehiculo): array => [
+                        'patente' => (string) $vehiculo->patente,
+                        'modelo' => $vehiculo->modelo !== null ? (string) $vehiculo->modelo : null,
+                    ])
+                    ->values()
+                    ->all();
+
+                $facturas = $cobroRef->imputaciones
+                    ->map(fn ($imp) => $imp->factura)
+                    ->filter()
+                    ->unique('id')
+                    ->map(function ($fac): array {
+                        $estadoFac = $fac->estado instanceof \BackedEnum ? (string) $fac->estado->value : (string) $fac->estado;
+
+                        return [
+                            'numero' => "{$fac->establecimiento}-{$fac->punto_expedicion}-{$fac->numero_factura}",
+                            'estado' => $estadoFac,
+                        ];
+                    })
+                    ->values()
+                    ->all();
+
+                $tieneFacturaActiva = collect($facturas)->contains(fn (array $f): bool => $f['estado'] !== 'anulada');
+
+                $metodos = $cobroRef->metodos
+                    ->map(fn ($m): array => [
+                        'metodo_pago' => $m->metodo_pago instanceof \BackedEnum ? (string) $m->metodo_pago->value : (string) $m->metodo_pago,
+                        'monto' => (float) $m->monto,
+                        'referencia_comprobante' => $m->referencia_comprobante,
+                    ])
+                    ->values()
+                    ->all();
+
+                $mov->setAttribute('cobro_referencia', [
+                    'id' => $cobroRef->id,
+                    'numero_recibo' => $cobroRef->numero_recibo,
+                    'estado' => $cobroRef->estado,
+                    'fecha_cobro' => $cobroRef->fecha_cobro?->toIso8601String(),
+                    'monto_total_cobrado' => (float) $cobroRef->monto_total_cobrado,
+                    'cliente_nombre' => $cobroRef->cliente?->nombre_razon_social ?? 'Consumidor Final',
+                    'numeros_orden' => $ordenesUnicas
+                        ->pluck('numero_orden')
+                        ->filter()
+                        ->values()
+                        ->all(),
+                    'vehiculos' => $vehiculos,
+                    'items' => $items,
+                    'metodos' => $metodos,
+                    'tiene_factura' => $tieneFacturaActiva,
+                    'facturas' => $facturas,
+                    'metodo_devolucion' => $metodoDev,
+                    'referencia_devolucion' => $cobroRef->referencia_devolucion,
+                ]);
+            });
         }
 
         // Historial de sesiones recientes
@@ -485,6 +562,70 @@ class CajaController extends Controller
 
             return redirect()->route('caja.index')
                 ->with('success', "Venta {$deletedInfo['numero_recibo']}{$ordenesText} eliminada por completo sin dejar rastro.");
+        } catch (DomainException $e) {
+            return redirect()->back()
+                ->with('error', $e->getMessage());
+        }
+    }
+
+    public function updateMovementDate(
+        UpdateCashMovementDateRequest $request,
+        MovimientoCaja $movimiento,
+        UpdateCashMovementDateAction $action,
+    ): RedirectResponse {
+        $this->authorizeTenant($movimiento);
+
+        /** @var User $user */
+        $user = $request->user();
+        $tenantId = (int) $user->tenant_id;
+
+        /** @var array{fecha_hora: string, motivo?: ?string} $validated */
+        $validated = $request->validated();
+
+        try {
+            $nuevaFecha = Carbon::parse($validated['fecha_hora']);
+            $action->executeForMovement(
+                $tenantId,
+                $user,
+                $movimiento,
+                $nuevaFecha,
+                $validated['motivo'] ?? null
+            );
+
+            return redirect()->back()
+                ->with('success', "Fecha y hora del movimiento actualizadas al {$nuevaFecha->format('d/m/Y H:i')}.");
+        } catch (DomainException $e) {
+            return redirect()->back()
+                ->with('error', $e->getMessage());
+        }
+    }
+
+    public function updateSaleDate(
+        UpdateCashMovementDateRequest $request,
+        Cobro $cobro,
+        UpdateCashMovementDateAction $action,
+    ): RedirectResponse {
+        $this->authorizeTenant($cobro);
+
+        /** @var User $user */
+        $user = $request->user();
+        $tenantId = (int) $user->tenant_id;
+
+        /** @var array{fecha_hora: string, motivo?: ?string} $validated */
+        $validated = $request->validated();
+
+        try {
+            $nuevaFecha = Carbon::parse($validated['fecha_hora']);
+            $cobroActualizado = $action->executeForSale(
+                $tenantId,
+                $user,
+                $cobro,
+                $nuevaFecha,
+                $validated['motivo'] ?? null
+            );
+
+            return redirect()->back()
+                ->with('success', "Fecha y hora de la venta {$cobroActualizado->numero_recibo} actualizadas al {$nuevaFecha->format('d/m/Y H:i')}.");
         } catch (DomainException $e) {
             return redirect()->back()
                 ->with('error', $e->getMessage());
